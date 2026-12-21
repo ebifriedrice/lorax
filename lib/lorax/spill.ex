@@ -7,7 +7,8 @@ defmodule Lorax.Spill do
   native memory is freed, which happens when the BEAM garbage-collects the last handle to it.
   If the operating system process is killed instead, its files stay behind. Spill files are
   scratch space, not storage: they cannot be reopened, so persist documents with
-  `Lorax.Doc.export/2`. See [Spill files and their lifetime](spill_files_and_their_lifetime.md).
+  `Lorax.Doc.export/2`. See [How to bound memory and spill to disk](bound_memory_and_spill_to_disk.md) and
+  [Scheduling and concurrency](scheduling_and_concurrency.md).
 
   The functions here find and remove such leftovers. The `:lorax` application calls
   `clean_orphans/1` for the configured directory when it starts, unless

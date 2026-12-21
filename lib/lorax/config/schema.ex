@@ -11,7 +11,7 @@ defmodule Lorax.Config.Schema do
       type: @bytes,
       default: nil,
       doc:
-        "Hard ceiling for the estimated memory of one document. Commits and imports that would exceed it are rejected with `:memory_limit_exceeded` after Loro has tried to reclaim memory."
+        "Ceiling for the estimated memory of one document. Loro reclaims memory, and spills if it can, to stay below it, and rejects imports that cannot fit with `:memory_limit_exceeded`. Local edits are never rejected; ask `Lorax.Doc.reclaim_to_budget/1` for a verdict."
     ],
     high_watermark_bytes: [
       type: @bytes,
