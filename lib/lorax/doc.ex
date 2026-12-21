@@ -2,22 +2,68 @@ defmodule Lorax.Doc do
   @moduledoc """
   A Loro document: the root of a tree of CRDT containers.
 
+  A `Lorax.Doc` is a handle to a native document; it can be shared between processes of one
+  node. Edits made through container handles are staged until `commit/2`. For an introduction
+  see [Your first collaborative document](first_collaborative_document.md); for the model
+  behind the terms used here, [CRDTs and the Loro model in Lorax](crdts_and_the_loro_model.md).
+
   Functions that can fail return `{:ok, result}` or `{:error, %Lorax.Error{}}`; each has a
   `!` variant that returns the result directly or raises `Lorax.Error`.
 
-  Binaries produced by `export/2` larger than 64 bytes reference Rust memory directly and are
-  freed by the BEAM garbage collector. Binaries passed to `import/3` are read in place.
+  ## Export modes
+
+  `export/2` takes an `t:export_mode/0`:
+
+  | Mode                                | Exports                                                              |
+  | ----------------------------------- | -------------------------------------------------------------------- |
+  | `:snapshot`                         | Full state and history. The default.                                 |
+  | `:updates`                          | Every operation, without a state.                                    |
+  | `{:updates, version_vector}`        | Operations the holder of `version_vector` lacks.                     |
+  | `{:updates_in_range, [span]}`       | Operations in explicit `{peer, start, end}` spans.                   |
+  | `{:shallow_snapshot, frontiers}`    | Current state and history since `frontiers`.                         |
+  | `{:state_only, frontiers \\| nil}`   | State at `frontiers` (`nil` for latest) without history.             |
+  | `{:snapshot_at, frontiers}`         | Snapshot of the document as it was at `frontiers`.                   |
+
+  Any binary produced by `export/2` is accepted by `import/3`; a snapshot is also accepted by
+  `from_snapshot/1`.
+
+  ## Binaries
+
+  Binaries passed to `import/3` and friends are read in place. Exports of 64 bytes or more are
+  resource binaries backed by native memory. `import_batch/2` copies each blob once. See
+  [Zero copy across the NIF boundary](zero_copy_across_the_nif_boundary.md).
+
+  ## Versions
+
+  Version vectors are maps `%{peer_id => counter}` with exclusive counters. Frontiers are lists
+  of `{peer_id, counter}` operation ids with inclusive counters. See `t:version_vector/0` and
+  `t:frontiers/0`.
+
+  ## Examples
+
+      iex> doc = Lorax.Doc.new(peer_id: 1)
+      iex> {:ok, map} = Lorax.Doc.get_map(doc, "root")
+      iex> :ok = Lorax.Map.put(map, "greeting", "hello")
+      iex> :ok = Lorax.Doc.commit(doc)
+      iex> Lorax.Doc.get_deep_value(doc)
+      %{"root" => %{"greeting" => "hello"}}
   """
 
   alias Lorax.Native
 
   defstruct [:ref]
 
+  @typedoc "A handle to a native document."
   @type t :: %__MODULE__{ref: reference()}
+  @typedoc "A peer id: an unsigned 64-bit integer."
   @type peer_id :: non_neg_integer()
+  @typedoc "A version vector `%{peer_id => counter}`; counters are exclusive upper bounds."
   @type version_vector :: %{peer_id() => non_neg_integer()}
+  @typedoc "Frontiers: the `{peer_id, counter}` ids of the latest operations of a version; counters are inclusive."
   @type frontiers :: [{peer_id(), integer()}]
+  @typedoc "A span of operations of one peer: `{peer_id, start_counter, end_counter}`, end exclusive."
   @type span :: {peer_id(), integer(), integer()}
+  @typedoc "What `export/2` produces; see the table in the module documentation."
   @type export_mode ::
           :snapshot
           | :updates
@@ -26,9 +72,16 @@ defmodule Lorax.Doc do
           | {:state_only, frontiers() | nil}
           | {:snapshot_at, frontiers()}
           | {:updates_in_range, [span()]}
+  @typedoc """
+  The outcome of an import: the spans applied (`:success`) and the spans waiting for missing
+  dependencies (`:pending`, `nil` when none).
+  """
   @type import_status :: %{success: [span()], pending: [span()] | nil}
+  @typedoc "A container handle that supports cursors and nested values."
   @type container :: Lorax.Map.t() | Lorax.List.t() | Lorax.MovableList.t() | Lorax.Text.t()
+  @typedoc "Any container handle."
   @type container_any :: container() | Lorax.Tree.t() | Lorax.Counter.t()
+  @typedoc "One step of a path: a map key, a list index or a tree node id."
   @type path_element :: String.t() | non_neg_integer() | {peer_id(), integer()}
   @typedoc """
   The difference between two versions: one entry per changed container, in the order Loro
@@ -38,6 +91,10 @@ defmodule Lorax.Doc do
   to any document.
   """
   @type diff :: [%{container: String.t(), diff: Lorax.Event.diff()}]
+  @typedoc """
+  Metadata of a change, as returned by `get_change/2`: the id of its first operation, its
+  Lamport timestamp, wall-clock timestamp, commit message, dependencies and operation count.
+  """
   @type change :: %{
           id: {peer_id(), integer()},
           lamport: non_neg_integer(),
@@ -54,6 +111,9 @@ defmodule Lorax.Doc do
   @doc """
   Creates an empty document. Pass `peer_id:` to choose the peer id (a u64); by default Loro
   generates a random one.
+
+      iex> Lorax.Doc.new(peer_id: 42) |> Lorax.Doc.peer_id()
+      42
   """
   @spec new(keyword()) :: t()
   def new(opts \\ []) do
@@ -63,7 +123,18 @@ defmodule Lorax.Doc do
     end
   end
 
-  @doc "Restores a document from a snapshot produced by `export(doc, :snapshot)`."
+  @doc """
+  Restores a document from a snapshot produced by `export(doc, :snapshot)`.
+
+  The restored document has a new random peer id.
+
+      iex> doc = Lorax.Doc.new()
+      iex> {:ok, map} = Lorax.Doc.get_map(doc, "m")
+      iex> :ok = Lorax.Map.put(map, "a", 1)
+      iex> {:ok, copy} = doc |> Lorax.Doc.export!() |> Lorax.Doc.from_snapshot()
+      iex> Lorax.Doc.get_deep_value(copy)
+      %{"m" => %{"a" => 1}}
+  """
   @spec from_snapshot(binary()) :: {:ok, t()} | {:error, Lorax.Error.t()}
   def from_snapshot(bytes) when is_binary(bytes) do
     with {:ok, ref} <- Native.doc_from_snapshot(bytes), do: {:ok, %__MODULE__{ref: ref}}
@@ -78,9 +149,16 @@ defmodule Lorax.Doc do
 
   Options: `origin:` a string reported to subscribers as the origin of the change.
 
-  Returns the import status: `%{success: spans, pending: spans | nil}` where spans are
-  `{peer_id, start_counter, end_counter}` tuples; `pending` lists changes waiting for missing
-  dependencies.
+  Returns the import status, see `t:import_status/0`. Importing the same bytes twice is
+  harmless. Pending local operations are committed first.
+
+      iex> a = Lorax.Doc.new(peer_id: 1)
+      iex> b = Lorax.Doc.new(peer_id: 2)
+      iex> {:ok, map} = Lorax.Doc.get_map(a, "m")
+      iex> :ok = Lorax.Map.put(map, "k", "v")
+      iex> {:ok, %{pending: nil}} = Lorax.Doc.import(b, Lorax.Doc.export!(a))
+      iex> Lorax.Doc.get_deep_value(b)
+      %{"m" => %{"k" => "v"}}
   """
   @spec import(t(), binary(), keyword()) :: {:ok, import_status()} | {:error, Lorax.Error.t()}
   def import(%__MODULE__{ref: ref}, bytes, opts \\ []) when is_binary(bytes) do
@@ -104,9 +182,13 @@ defmodule Lorax.Doc do
   @doc """
   Exports the document.
 
-  Modes: `:snapshot`, `:updates` (everything), `{:updates, version_vector}` (changes since the
-  given version), `{:shallow_snapshot, frontiers}`, `{:state_only, frontiers | nil}`,
-  `{:snapshot_at, frontiers}` and `{:updates_in_range, [{peer, start, end}]}`.
+  The `mode` (default `:snapshot`) is an `t:export_mode/0`, tabulated in the module
+  documentation. Pending operations are committed first.
+
+      iex> doc = Lorax.Doc.new()
+      iex> {:ok, bytes} = Lorax.Doc.export(doc, {:updates, %{}})
+      iex> is_binary(bytes)
+      true
   """
   @spec export(t(), export_mode()) :: {:ok, binary()} | {:error, Lorax.Error.t()}
   def export(%__MODULE__{ref: ref}, mode \\ :snapshot), do: Native.doc_export(ref, mode)
@@ -131,7 +213,12 @@ defmodule Lorax.Doc do
     )
   end
 
-  @doc "Returns the document's peer id."
+  @doc """
+  Returns the document's peer id.
+
+      iex> Lorax.Doc.new(peer_id: 5) |> Lorax.Doc.peer_id()
+      5
+  """
   @spec peer_id(t()) :: peer_id()
   def peer_id(%__MODULE__{ref: ref}), do: Native.doc_peer_id(ref)
 
@@ -141,7 +228,16 @@ defmodule Lorax.Doc do
     with {:ok, :ok} <- Native.doc_set_peer_id(ref, peer_id), do: :ok
   end
 
-  @doc "Version vector of the operation log, as `%{peer_id => counter}`."
+  @doc """
+  Version vector of the operation log, as `%{peer_id => counter}`.
+
+      iex> doc = Lorax.Doc.new(peer_id: 1)
+      iex> {:ok, text} = Lorax.Doc.get_text(doc, "t")
+      iex> :ok = Lorax.Text.insert(text, 0, "abc")
+      iex> :ok = Lorax.Doc.commit(doc)
+      iex> Lorax.Doc.oplog_vv(doc)
+      %{1 => 3}
+  """
   @spec oplog_vv(t()) :: version_vector()
   def oplog_vv(%__MODULE__{ref: ref}), do: Native.doc_oplog_vv(ref)
 
@@ -149,7 +245,16 @@ defmodule Lorax.Doc do
   @spec state_vv(t()) :: version_vector()
   def state_vv(%__MODULE__{ref: ref}), do: Native.doc_state_vv(ref)
 
-  @doc "Frontiers of the operation log, as `[{peer_id, counter}]`."
+  @doc """
+  Frontiers of the operation log, as `[{peer_id, counter}]`.
+
+      iex> doc = Lorax.Doc.new(peer_id: 1)
+      iex> {:ok, text} = Lorax.Doc.get_text(doc, "t")
+      iex> :ok = Lorax.Text.insert(text, 0, "abc")
+      iex> :ok = Lorax.Doc.commit(doc)
+      iex> Lorax.Doc.oplog_frontiers(doc)
+      [{1, 2}]
+  """
   @spec oplog_frontiers(t()) :: frontiers()
   def oplog_frontiers(%__MODULE__{ref: ref}), do: Native.doc_oplog_frontiers(ref)
 
@@ -201,7 +306,15 @@ defmodule Lorax.Doc do
   @spec get_value(t()) :: term()
   def get_value(%__MODULE__{ref: ref}), do: Native.doc_get_value(ref)
 
-  @doc "Returns the whole document as plain Elixir data, with containers resolved."
+  @doc """
+  Returns the whole document as plain Elixir data, with containers resolved.
+
+      iex> doc = Lorax.Doc.new()
+      iex> {:ok, list} = Lorax.Doc.get_list(doc, "l")
+      iex> :ok = Lorax.List.push(list, 1)
+      iex> Lorax.Doc.get_deep_value(doc)
+      %{"l" => [1]}
+  """
   @spec get_deep_value(t()) :: term()
   def get_deep_value(%__MODULE__{ref: ref}), do: Native.doc_get_deep_value(ref)
 
@@ -239,11 +352,22 @@ defmodule Lorax.Doc do
   @spec detach(t()) :: :ok
   def detach(%__MODULE__{ref: ref}), do: Native.doc_detach(ref)
 
-  @doc "Returns true when the document is detached (checked out to an old version)."
+  @doc """
+  Returns true when the document is detached (checked out to an old version).
+
+      iex> Lorax.Doc.new() |> Lorax.Doc.detached?()
+      false
+  """
   @spec detached?(t()) :: boolean()
   def detached?(%__MODULE__{ref: ref}), do: Native.doc_is_detached(ref)
 
-  @doc "Creates an independent copy of the document, with a fresh peer id."
+  @doc """
+  Creates an independent copy of the document, with a fresh peer id.
+
+      iex> doc = Lorax.Doc.new(peer_id: 1)
+      iex> Lorax.Doc.peer_id(Lorax.Doc.fork(doc)) != 1
+      true
+  """
   @spec fork(t()) :: t()
   def fork(%__MODULE__{ref: ref}), do: %__MODULE__{ref: Native.doc_fork(ref)}
 
@@ -320,7 +444,15 @@ defmodule Lorax.Doc do
   @spec get_by_path!(t(), [path_element()]) :: term()
   def get_by_path!(doc, path), do: bang(get_by_path(doc, path))
 
-  @doc "Reads the value at a slash-separated path such as `\"users/0/name\"`; `nil` if absent."
+  @doc """
+  Reads the value at a slash-separated path such as `"users/0/name"`; `nil` if absent.
+
+      iex> doc = Lorax.Doc.new()
+      iex> {:ok, map} = Lorax.Doc.get_map(doc, "users")
+      iex> :ok = Lorax.Map.put(map, "name", "ann")
+      iex> Lorax.Doc.get_by_str_path(doc, "users/name")
+      "ann"
+  """
   @spec get_by_str_path(t(), String.t()) :: term()
   def get_by_str_path(%__MODULE__{ref: ref}, path) when is_binary(path),
     do: Native.doc_get_by_str_path(ref, path)
@@ -354,7 +486,12 @@ defmodule Lorax.Doc do
 
   # -- Statistics and configuration -------------------------------------------------------------
 
-  @doc "Number of operations in the document's history."
+  @doc """
+  Number of operations in the document's history.
+
+      iex> Lorax.Doc.new() |> Lorax.Doc.len_ops()
+      0
+  """
   @spec len_ops(t()) :: non_neg_integer()
   def len_ops(%__MODULE__{ref: ref}), do: Native.doc_len_ops(ref)
 

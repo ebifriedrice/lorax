@@ -1,26 +1,33 @@
 defmodule Lorax do
   @moduledoc """
-  Elixir bindings for [Loro](https://loro.dev), a high-performance CRDT library, built on
-  Rustler.
+  Elixir bindings for [Loro](https://loro.dev), a CRDT library, built on Rustler.
 
-  A `Lorax.Doc` holds a tree of containers (`Lorax.Map`, `Lorax.List`, `Lorax.MovableList`,
-  `Lorax.Text`, `Lorax.Tree`, `Lorax.Counter`). Two replicas converge by exchanging the
-  binaries produced by `Lorax.Doc.export/2`:
+  This module is the entry point of the API. A document is a `Lorax.Doc`; its content is a set
+  of named root containers: `Lorax.Map`, `Lorax.List`, `Lorax.MovableList`, `Lorax.Text`,
+  `Lorax.Tree` and `Lorax.Counter`. Change notifications are described in `Lorax.Events`,
+  undo in `Lorax.UndoManager` and transient presence state in `Lorax.EphemeralStore`.
 
-      a = Lorax.new_doc()
-      b = Lorax.new_doc()
+  ## Conventions
 
-      {:ok, map} = Lorax.Doc.get_map(a, "root")
-      :ok = Lorax.Map.put(map, "greeting", "hello")
-      Lorax.Doc.commit(a)
+    * Functions that can fail return `{:ok, value}`, or `:ok` when there is no value, and
+      `{:error, %Lorax.Error{}}` otherwise. Most have a `!` variant that returns the value or
+      raises `Lorax.Error`.
+    * Handles (`Lorax.Doc`, the container structs, `Lorax.UndoManager`,
+      `Lorax.EphemeralStore`) are references to native resources. They can be shared between
+      processes of one node.
+    * Operations are staged until `Lorax.Doc.commit/2`.
 
-      b |> Lorax.Doc.import!(Lorax.Doc.export!(a, {:updates, Lorax.Doc.oplog_vv(b)}))
-
-  Large exported binaries are backed directly by Rust memory and released by the garbage
-  collector; imports read the given binary in place.
+  The library tracks loro 1.21.2. For a guided introduction see
+  [Your first collaborative document](first_collaborative_document.md).
   """
 
-  @doc "Creates an empty document. See `Lorax.Doc.new/1`."
+  @doc """
+  Creates an empty document. See `Lorax.Doc.new/1` for the options.
+
+      iex> doc = Lorax.new_doc(peer_id: 7)
+      iex> Lorax.Doc.peer_id(doc)
+      7
+  """
   @spec new_doc(keyword()) :: Lorax.Doc.t()
   defdelegate new_doc(opts \\ []), to: Lorax.Doc, as: :new
 end
