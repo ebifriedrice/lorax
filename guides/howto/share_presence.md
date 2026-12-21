@@ -37,10 +37,14 @@ Lorax.EphemeralStore.get(bob, "alice")
 
 ## Broadcast changes as they happen
 
-Subscribe to the store's local updates and forward each binary to the other peers:
+Subscribe to the store's local updates and forward each binary to the other peers. Entries
+are ordered by a clock with millisecond resolution, so a second write to the same key has to
+come at least a millisecond after the first to win; real presence traffic satisfies that
+without effort, and the example waits a moment:
 
 ```elixir
 {:ok, sub} = Lorax.EphemeralStore.subscribe_local_update(alice)
+Process.sleep(5)
 :ok = Lorax.EphemeralStore.set(alice, "alice", %{"cursor" => 7, "name" => "Alice"})
 
 payload =
@@ -56,10 +60,6 @@ Lorax.EphemeralStore.get(bob, "alice")
 ```
 
 ## React to presence changes
-
-Entries are ordered by a clock with millisecond resolution, so a second write to the same key
-needs to come at least a millisecond after the first to win; real presence traffic satisfies
-that without effort.
 
 `Lorax.EphemeralStore.subscribe/2` reports which keys were added, updated or removed, and
 whether the cause was a local call, an applied payload or a timeout:
