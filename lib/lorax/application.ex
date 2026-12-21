@@ -10,7 +10,7 @@ defmodule Lorax.Application do
     :ok = Lorax.Native.set_copy_threshold(config[:copy_threshold])
     clean_orphans(config)
 
-    Supervisor.start_link([], strategy: :one_for_one, name: Lorax.Supervisor)
+    Supervisor.start_link([], strategy: :one_for_one, name: Lorax.ApplicationSupervisor)
   end
 
   defp clean_orphans(config) do
