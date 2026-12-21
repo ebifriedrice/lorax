@@ -4,6 +4,7 @@ mod atoms;
 mod binary;
 mod counter;
 mod cursor;
+mod diff;
 mod doc;
 mod ephemeral;
 mod error;

@@ -6,25 +6,25 @@
 //! dispatcher thread drains the channel and sends the encoded messages to the subscribers.
 //! Callbacks never take a lock, so they cannot deadlock with the NIF that triggered them.
 
+use std::borrow::Cow;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crossbeam_channel::{unbounded, Sender};
-use loro::event::{Diff, DiffEvent, ListDiffItem};
-use loro::{
-    ContainerID, ContainerTrait, EventTriggerKind, Index, LoroValue, TextDelta, TreeDiff,
-    TreeExternalDiff, TreeID, TreeParentId, ValueOrContainer,
-};
+use loro::awareness::{EphemeralEventTrigger, EphemeralStoreEvent};
+use loro::event::{Diff, DiffEvent, MapDelta};
+use loro::{ContainerID, ContainerTrait, EventTriggerKind, Index};
 use rustler::{Atom, Encoder, Env, LocalPid, OwnedEnv, ResourceArc, Term};
 
 use crate::atoms;
 use crate::binary::{str_to_term, to_term_bytes};
+use crate::diff::encode_diff;
 use crate::error::{LoraxError, LoraxResult};
 use crate::resources::{
-    CounterResource, DocResource, ListResource, MapResource, MovableListResource,
-    SubscriptionResource, TextResource, TreeResource,
+    CounterResource, DocResource, EphemeralResource, ListResource, MapResource,
+    MovableListResource, SubscriptionResource, TextResource, TreeResource,
 };
-use crate::value::{encode_value, encode_value_or_container};
+use crate::tree::tree_id_to_term;
 
 rustler::atoms! {
     by,
@@ -36,41 +36,22 @@ rustler::atoms! {
     local,
     import,
     checkout,
-    text,
-    list,
-    map,
-    tree,
-    counter,
-    unknown,
-    insert,
-    retain,
-    delete,
-    attributes,
-    action,
-    create,
-    move_ = "move",
-    parent,
-    index,
-    old_parent,
-    old_index,
+    timeout,
+    added,
+    updated,
+    removed,
     lorax_event = "Elixir.Lorax.Event",
     lorax_event_msg = "lorax_event",
     lorax_local_update = "lorax_local_update",
-}
-
-enum OwnedDiff {
-    Text(Vec<TextDelta>),
-    List(Vec<ListDiffItem>),
-    Map(Vec<(String, Option<ValueOrContainer>)>),
-    Tree(TreeDiff),
-    Counter(f64),
-    Unknown,
+    lorax_jsonpath = "lorax_jsonpath",
+    lorax_ephemeral = "lorax_ephemeral",
+    lorax_ephemeral_update = "lorax_ephemeral_update",
 }
 
 struct OwnedContainerDiff {
     target: String,
     path: Vec<Index>,
-    diff: OwnedDiff,
+    diff: Diff<'static>,
 }
 
 struct OwnedEvent {
@@ -80,9 +61,19 @@ struct OwnedEvent {
     events: Vec<OwnedContainerDiff>,
 }
 
+struct OwnedEphemeralEvent {
+    by: EphemeralEventTrigger,
+    added: Vec<String>,
+    updated: Vec<String>,
+    removed: Vec<String>,
+}
+
 enum Message {
     Event(LocalPid, u64, OwnedEvent),
     LocalUpdate(LocalPid, u64, Vec<u8>),
+    JsonPath(LocalPid, u64),
+    Ephemeral(LocalPid, u64, OwnedEphemeralEvent),
+    EphemeralUpdate(LocalPid, u64, Vec<u8>),
 }
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -107,6 +98,21 @@ fn dispatcher() -> &'static Sender<Message> {
                                 (lorax_local_update(), id, to_term_bytes(env, bytes)).encode(env)
                             });
                         }
+                        Message::JsonPath(pid, id) => {
+                            let _ =
+                                env.send_and_clear(&pid, |env| (lorax_jsonpath(), id).encode(env));
+                        }
+                        Message::Ephemeral(pid, id, event) => {
+                            let _ = env.send_and_clear(&pid, |env| {
+                                (lorax_ephemeral(), id, encode_ephemeral(env, &event)).encode(env)
+                            });
+                        }
+                        Message::EphemeralUpdate(pid, id, bytes) => {
+                            let _ = env.send_and_clear(&pid, |env| {
+                                (lorax_ephemeral_update(), id, to_term_bytes(env, bytes))
+                                    .encode(env)
+                            });
+                        }
                     }
                 }
             })
@@ -115,20 +121,20 @@ fn dispatcher() -> &'static Sender<Message> {
     })
 }
 
-fn own_diff(diff: &Diff<'_>) -> OwnedDiff {
+fn own_diff(diff: &Diff<'_>) -> Diff<'static> {
     match diff {
-        Diff::Text(items) => OwnedDiff::Text(items.clone()),
-        Diff::List(items) => OwnedDiff::List(items.clone()),
-        Diff::Map(delta) => OwnedDiff::Map(
-            delta
+        Diff::Text(items) => Diff::Text(items.clone()),
+        Diff::List(items) => Diff::List(items.clone()),
+        Diff::Map(delta) => Diff::Map(MapDelta {
+            updated: delta
                 .updated
                 .iter()
-                .map(|(k, v)| (k.to_string(), v.clone()))
+                .map(|(k, v)| (Cow::Owned(k.to_string()), v.clone()))
                 .collect(),
-        ),
-        Diff::Tree(tree) => OwnedDiff::Tree(tree.as_ref().clone()),
-        Diff::Counter(value) => OwnedDiff::Counter(*value),
-        _ => OwnedDiff::Unknown,
+        }),
+        Diff::Tree(tree) => Diff::Tree(Cow::Owned(tree.as_ref().clone())),
+        Diff::Counter(value) => Diff::Counter(*value),
+        _ => Diff::Unknown,
     }
 }
 
@@ -155,152 +161,33 @@ fn atom_map<'a>(env: Env<'a>, pairs: &[(Atom, Term<'a>)]) -> Term<'a> {
     Term::map_from_term_arrays(env, &keys, &values).expect("distinct atom keys")
 }
 
-fn tree_id_term<'a>(env: Env<'a>, id: &TreeID) -> Term<'a> {
-    (id.peer, id.counter).encode(env)
-}
-
-fn parent_term<'a>(env: Env<'a>, parent: &TreeParentId) -> Term<'a> {
-    match parent {
-        TreeParentId::Node(id) => tree_id_term(env, id),
-        TreeParentId::Deleted => atoms::deleted().to_term(env),
-        TreeParentId::Root | TreeParentId::Unexist => atoms::nil().to_term(env),
-    }
-}
-
 fn index_term<'a>(env: Env<'a>, index: &Index) -> Term<'a> {
     match index {
         Index::Key(key) => str_to_term(env, key),
         Index::Seq(i) => i.encode(env),
-        Index::Node(id) => tree_id_term(env, id),
+        Index::Node(id) => tree_id_to_term(env, *id),
     }
 }
 
-fn attributes_term<'a>(
-    env: Env<'a>,
-    attrs: &std::collections::HashMap<String, LoroValue, impl std::hash::BuildHasher>,
-) -> Term<'a> {
-    let keys: Vec<Term<'a>> = attrs.keys().map(|k| str_to_term(env, k)).collect();
-    let values: Vec<Term<'a>> = attrs.values().map(|v| encode_value(env, v)).collect();
-    Term::map_from_term_arrays(env, &keys, &values).expect("unique attribute keys")
-}
-
-fn text_delta_term<'a>(env: Env<'a>, item: &TextDelta) -> Term<'a> {
-    match item {
-        TextDelta::Insert {
-            insert: s,
-            attributes: attrs,
-        } => {
-            let mut pairs = vec![(insert(), str_to_term(env, s))];
-            if let Some(attrs) = attrs {
-                pairs.push((attributes(), attributes_term(env, attrs)));
-            }
-            atom_map(env, &pairs)
-        }
-        TextDelta::Retain {
-            retain: n,
-            attributes: attrs,
-        } => {
-            let mut pairs = vec![(retain(), n.encode(env))];
-            if let Some(attrs) = attrs {
-                pairs.push((attributes(), attributes_term(env, attrs)));
-            }
-            atom_map(env, &pairs)
-        }
-        TextDelta::Delete { delete: n } => atom_map(env, &[(delete(), n.encode(env))]),
-    }
-}
-
-fn list_item_term<'a>(env: Env<'a>, item: &ListDiffItem) -> Term<'a> {
-    match item {
-        ListDiffItem::Insert { insert: values, .. } => {
-            let terms: Vec<Term<'a>> = values
-                .iter()
-                .map(|v| encode_value_or_container(env, v))
-                .collect();
-            atom_map(env, &[(insert(), terms.encode(env))])
-        }
-        ListDiffItem::Retain { retain: n } => atom_map(env, &[(retain(), n.encode(env))]),
-        ListDiffItem::Delete { delete: n } => atom_map(env, &[(delete(), n.encode(env))]),
-    }
-}
-
-fn tree_item_term<'a>(env: Env<'a>, item: &loro::TreeDiffItem) -> Term<'a> {
-    let tgt = (target(), tree_id_term(env, &item.target));
-    match &item.action {
-        TreeExternalDiff::Create {
-            parent: p,
-            index: i,
-            ..
-        } => atom_map(
-            env,
-            &[
-                (action(), create().to_term(env)),
-                tgt,
-                (parent(), parent_term(env, p)),
-                (index(), i.encode(env)),
-            ],
-        ),
-        TreeExternalDiff::Move {
-            parent: p,
-            index: i,
-            old_parent: op,
-            old_index: oi,
-            ..
-        } => atom_map(
-            env,
-            &[
-                (action(), move_().to_term(env)),
-                tgt,
-                (parent(), parent_term(env, p)),
-                (index(), i.encode(env)),
-                (old_parent(), parent_term(env, op)),
-                (old_index(), oi.encode(env)),
-            ],
-        ),
-        TreeExternalDiff::Delete {
-            old_parent: op,
-            old_index: oi,
-        } => atom_map(
-            env,
-            &[
-                (action(), delete().to_term(env)),
-                tgt,
-                (old_parent(), parent_term(env, op)),
-                (old_index(), oi.encode(env)),
-            ],
-        ),
-    }
-}
-
-fn encode_diff<'a>(env: Env<'a>, d: &OwnedDiff) -> Term<'a> {
-    match d {
-        OwnedDiff::Text(items) => {
-            let terms: Vec<Term<'a>> = items.iter().map(|i| text_delta_term(env, i)).collect();
-            (text(), terms).encode(env)
-        }
-        OwnedDiff::List(items) => {
-            let terms: Vec<Term<'a>> = items.iter().map(|i| list_item_term(env, i)).collect();
-            (list(), terms).encode(env)
-        }
-        OwnedDiff::Map(entries) => {
-            let keys: Vec<Term<'a>> = entries.iter().map(|(k, _)| str_to_term(env, k)).collect();
-            let values: Vec<Term<'a>> = entries
-                .iter()
-                .map(|(_, v)| match v {
-                    Some(v) => encode_value_or_container(env, v),
-                    None => atoms::deleted().to_term(env),
-                })
-                .collect();
-            let m = Term::map_from_term_arrays(env, &keys, &values).expect("unique map keys");
-            (map(), m).encode(env)
-        }
-        OwnedDiff::Tree(t) => {
-            let terms: Vec<Term<'a>> = t.diff.iter().map(|i| tree_item_term(env, i)).collect();
-            (tree(), terms).encode(env)
-        }
-        OwnedDiff::Counter(v) => (counter(), *v).encode(env),
-        OwnedDiff::Unknown => (unknown(), atoms::nil()).encode(env),
-    }
+fn encode_ephemeral<'a>(env: Env<'a>, event: &OwnedEphemeralEvent) -> Term<'a> {
+    let by_atom = match event.by {
+        EphemeralEventTrigger::Local => local(),
+        EphemeralEventTrigger::Import => import(),
+        EphemeralEventTrigger::Timeout => timeout(),
+    };
+    let keys = |list: &[String]| -> Term<'a> {
+        let terms: Vec<Term<'a>> = list.iter().map(|k| str_to_term(env, k)).collect();
+        terms.encode(env)
+    };
+    atom_map(
+        env,
+        &[
+            (by(), by_atom.to_term(env)),
+            (added(), keys(&event.added)),
+            (updated(), keys(&event.updated)),
+            (removed(), keys(&event.removed)),
+        ],
+    )
 }
 
 fn encode_event<'a>(env: Env<'a>, event: &OwnedEvent) -> Term<'a> {
@@ -409,6 +296,49 @@ fn events_subscribe_local_update(doc: Doc, pid: LocalPid) -> SubReply {
     let sub = doc.0.subscribe_local_update(Box::new(move |bytes| {
         let _ = tx.send(Message::LocalUpdate(pid, id, bytes.clone()));
         true
+    }));
+    wrap(sub, id)
+}
+
+#[rustler::nif]
+fn events_subscribe_jsonpath(doc: Doc, path: &str, pid: LocalPid) -> SubReply {
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let tx = dispatcher().clone();
+    let sub = doc.0.subscribe_jsonpath(
+        path,
+        Arc::new(move || {
+            let _ = tx.send(Message::JsonPath(pid, id));
+        }),
+    )?;
+    wrap(sub, id)
+}
+
+#[rustler::nif]
+fn events_subscribe_ephemeral(store: ResourceArc<EphemeralResource>, pid: LocalPid) -> SubReply {
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let tx = dispatcher().clone();
+    let sub = store.0.subscribe(Box::new(move |e: &EphemeralStoreEvent| {
+        let owned = OwnedEphemeralEvent {
+            by: e.by,
+            added: e.added.to_vec(),
+            updated: e.updated.to_vec(),
+            removed: e.removed.to_vec(),
+        };
+        tx.send(Message::Ephemeral(pid, id, owned)).is_ok()
+    }));
+    wrap(sub, id)
+}
+
+#[rustler::nif]
+fn events_subscribe_ephemeral_local_update(
+    store: ResourceArc<EphemeralResource>,
+    pid: LocalPid,
+) -> SubReply {
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let tx = dispatcher().clone();
+    let sub = store.0.subscribe_local_updates(Box::new(move |bytes| {
+        tx.send(Message::EphemeralUpdate(pid, id, bytes.clone()))
+            .is_ok()
     }));
     wrap(sub, id)
 }

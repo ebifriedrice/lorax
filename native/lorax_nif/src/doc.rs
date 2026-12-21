@@ -4,24 +4,17 @@ use std::borrow::Cow;
 use std::cmp::Ordering;
 
 use loro::cursor::Cursor;
-use loro::event::{Diff, DiffBatch, ListDiffItem, MapDelta};
-use loro::{
-    Container, ExportMode, IdSpan, ImportStatus, Index, LoroDoc, TextDelta, TreeDiff, TreeDiffItem,
-    TreeExternalDiff, TreeID, TreeParentId, ValueOrContainer, VersionRange,
-};
+use loro::event::DiffBatch;
+use loro::{Container, ExportMode, IdSpan, ImportStatus, Index, LoroDoc, TreeID, VersionRange};
 use rustler::types::list::ListIterator;
-use rustler::types::map::MapIterator;
 use rustler::{Atom, Binary, Encoder, Env, ResourceArc, Term, TermType};
 
 use crate::atoms;
 use crate::binary::{str_to_term, to_term_bytes};
 use crate::error::{LoraxError, LoraxResult};
-use crate::resources::{
-    CounterResource, DocResource, ListResource, MapResource, MovableListResource, TextResource,
-    TreeResource,
-};
+use crate::resources::DocResource;
 use crate::value::{
-    container_to_term, decode_value, encode_value, encode_value_or_container, frontiers_to_term,
+    container_to_term, encode_value, encode_value_or_container, frontiers_to_term,
     term_to_frontiers, term_to_vv, vv_to_term,
 };
 
@@ -264,29 +257,8 @@ rustler::atoms! {
     lt,
     eq,
     gt,
-    root,
-    unexist,
-    text,
-    list,
-    map,
-    tree,
-    counter,
-    unknown,
-    insert,
-    retain,
-    delete,
-    attributes,
-    move_ = "move",
     container,
     diff,
-    target,
-    action,
-    create,
-    parent,
-    index,
-    position,
-    old_parent,
-    old_index,
     lamport,
     deps,
     len,
@@ -367,184 +339,6 @@ fn doc_revert_to(doc: Doc, frontiers: Term) -> LoraxResult<Atom> {
     Ok(atoms::ok())
 }
 
-fn text_delta_to_term<'a>(env: Env<'a>, delta: &TextDelta) -> Term<'a> {
-    match delta {
-        TextDelta::Insert {
-            insert: text,
-            attributes: attrs,
-        } => {
-            let mut pairs = vec![(insert(), str_to_term(env, text))];
-            if let Some(attrs) = attrs {
-                pairs.push((attributes(), attrs_to_term(env, attrs)));
-            }
-            map_from_pairs(env, &pairs)
-        }
-        TextDelta::Retain {
-            retain: n,
-            attributes: attrs,
-        } => {
-            let mut pairs = vec![(retain(), n.encode(env))];
-            if let Some(attrs) = attrs {
-                pairs.push((attributes(), attrs_to_term(env, attrs)));
-            }
-            map_from_pairs(env, &pairs)
-        }
-        TextDelta::Delete { delete: n } => map_from_pairs(env, &[(delete(), n.encode(env))]),
-    }
-}
-
-fn attrs_to_term<'a, S>(
-    env: Env<'a>,
-    attrs: &std::collections::HashMap<String, loro::LoroValue, S>,
-) -> Term<'a> {
-    let mut keys = Vec::with_capacity(attrs.len());
-    let mut values = Vec::with_capacity(attrs.len());
-    for (k, v) in attrs {
-        keys.push(str_to_term(env, k));
-        values.push(encode_value(env, v));
-    }
-    Term::map_from_term_arrays(env, &keys, &values).expect("unique attribute keys")
-}
-
-fn tree_parent_to_term<'a>(env: Env<'a>, parent: &TreeParentId) -> Term<'a> {
-    match parent {
-        TreeParentId::Node(id) => (id.peer, id.counter).encode(env),
-        TreeParentId::Root => root().to_term(env),
-        TreeParentId::Deleted => atoms::deleted().to_term(env),
-        TreeParentId::Unexist => unexist().to_term(env),
-    }
-}
-
-fn term_to_tree_parent(term: Term) -> LoraxResult<TreeParentId> {
-    if let Ok(atom) = term.decode::<Atom>() {
-        return if atom == root() {
-            Ok(TreeParentId::Root)
-        } else if atom == atoms::deleted() {
-            Ok(TreeParentId::Deleted)
-        } else if atom == unexist() {
-            Ok(TreeParentId::Unexist)
-        } else {
-            Err(LoraxError::invalid_argument("invalid tree parent"))
-        };
-    }
-    let (peer, counter): (u64, i32) = term
-        .decode()
-        .map_err(|_| LoraxError::invalid_argument("invalid tree parent"))?;
-    Ok(TreeParentId::Node(TreeID::new(peer, counter)))
-}
-
-fn tree_item_to_term<'a>(env: Env<'a>, item: &TreeDiffItem) -> Term<'a> {
-    let target_term = (item.target.peer, item.target.counter).encode(env);
-    match &item.action {
-        TreeExternalDiff::Create {
-            parent: p,
-            index: i,
-            position: pos,
-        } => map_from_pairs(
-            env,
-            &[
-                (target(), target_term),
-                (action(), create().to_term(env)),
-                (parent(), tree_parent_to_term(env, p)),
-                (index(), i.encode(env)),
-                (position(), to_term_bytes(env, pos.as_bytes().to_vec())),
-            ],
-        ),
-        TreeExternalDiff::Move {
-            parent: p,
-            index: i,
-            position: pos,
-            old_parent: op,
-            old_index: oi,
-        } => map_from_pairs(
-            env,
-            &[
-                (target(), target_term),
-                (action(), move_().to_term(env)),
-                (parent(), tree_parent_to_term(env, p)),
-                (index(), i.encode(env)),
-                (position(), to_term_bytes(env, pos.as_bytes().to_vec())),
-                (old_parent(), tree_parent_to_term(env, op)),
-                (old_index(), oi.encode(env)),
-            ],
-        ),
-        TreeExternalDiff::Delete {
-            old_parent: op,
-            old_index: oi,
-        } => map_from_pairs(
-            env,
-            &[
-                (target(), target_term),
-                (action(), delete().to_term(env)),
-                (old_parent(), tree_parent_to_term(env, op)),
-                (old_index(), oi.encode(env)),
-            ],
-        ),
-    }
-}
-
-fn diff_to_term<'a>(env: Env<'a>, diff: &Diff) -> Term<'a> {
-    match diff {
-        Diff::Text(items) => {
-            let terms: Vec<Term<'a>> = items.iter().map(|d| text_delta_to_term(env, d)).collect();
-            (text(), terms).encode(env)
-        }
-        Diff::List(items) => {
-            let terms: Vec<Term<'a>> = items
-                .iter()
-                .map(|item| match item {
-                    ListDiffItem::Insert {
-                        insert: values,
-                        is_move,
-                    } => {
-                        let values: Vec<Term<'a>> = values
-                            .iter()
-                            .map(|v| encode_value_or_container(env, v))
-                            .collect();
-                        map_from_pairs(
-                            env,
-                            &[
-                                (insert(), values.encode(env)),
-                                (move_(), is_move.encode(env)),
-                            ],
-                        )
-                    }
-                    ListDiffItem::Retain { retain: n } => {
-                        map_from_pairs(env, &[(retain(), n.encode(env))])
-                    }
-                    ListDiffItem::Delete { delete: n } => {
-                        map_from_pairs(env, &[(delete(), n.encode(env))])
-                    }
-                })
-                .collect();
-            (list(), terms).encode(env)
-        }
-        Diff::Map(delta) => {
-            let mut keys = Vec::with_capacity(delta.updated.len());
-            let mut values = Vec::with_capacity(delta.updated.len());
-            for (key, value) in delta.updated.iter() {
-                keys.push(str_to_term(env, key));
-                values.push(match value {
-                    Some(v) => encode_value_or_container(env, v),
-                    None => atoms::deleted().to_term(env),
-                });
-            }
-            let map_term = Term::map_from_term_arrays(env, &keys, &values).expect("unique keys");
-            (map(), map_term).encode(env)
-        }
-        Diff::Tree(items) => {
-            let terms: Vec<Term<'a>> = items
-                .diff
-                .iter()
-                .map(|item| tree_item_to_term(env, item))
-                .collect();
-            (tree(), terms).encode(env)
-        }
-        Diff::Counter(value) => (counter(), *value).encode(env),
-        Diff::Unknown => unknown().to_term(env),
-    }
-}
-
 fn batch_to_term<'a>(env: Env<'a>, batch: &DiffBatch) -> Term<'a> {
     let entries: Vec<Term<'a>> = batch
         .iter()
@@ -553,222 +347,12 @@ fn batch_to_term<'a>(env: Env<'a>, batch: &DiffBatch) -> Term<'a> {
                 env,
                 &[
                     (container(), str_to_term(env, &id.to_string())),
-                    (self::diff(), diff_to_term(env, d)),
+                    (self::diff(), crate::diff::encode_diff(env, d)),
                 ],
             )
         })
         .collect();
     entries.encode(env)
-}
-
-/// Decode a container struct (as produced by [`container_to_term`]) back into a handle.
-fn term_to_container(term: Term) -> Option<Container> {
-    let env = term.get_env();
-    let reference = term.map_get(atoms::ref_().to_term(env)).ok()?;
-    if let Ok(r) = reference.decode::<ResourceArc<MapResource>>() {
-        return Some(Container::Map(r.0.clone()));
-    }
-    if let Ok(r) = reference.decode::<ResourceArc<ListResource>>() {
-        return Some(Container::List(r.0.clone()));
-    }
-    if let Ok(r) = reference.decode::<ResourceArc<MovableListResource>>() {
-        return Some(Container::MovableList(r.0.clone()));
-    }
-    if let Ok(r) = reference.decode::<ResourceArc<TextResource>>() {
-        return Some(Container::Text(r.0.clone()));
-    }
-    if let Ok(r) = reference.decode::<ResourceArc<TreeResource>>() {
-        return Some(Container::Tree(r.0.clone()));
-    }
-    if let Ok(r) = reference.decode::<ResourceArc<CounterResource>>() {
-        return Some(Container::Counter(r.0.clone()));
-    }
-    None
-}
-
-fn term_to_value_or_container(term: Term) -> LoraxResult<ValueOrContainer> {
-    if term.get_type() == TermType::Map {
-        return term_to_container(term)
-            .map(ValueOrContainer::Container)
-            .ok_or_else(|| LoraxError::invalid_argument("expected a container struct"));
-    }
-    Ok(ValueOrContainer::Value(decode_value(term)?))
-}
-
-fn expect_usize(term: Term, what: &str) -> LoraxResult<usize> {
-    term.decode()
-        .map_err(|_| LoraxError::invalid_argument(format!("{what} must be a non-negative integer")))
-}
-
-fn term_to_attrs(term: Term) -> LoraxResult<Vec<(String, loro::LoroValue)>> {
-    let iter = MapIterator::new(term)
-        .ok_or_else(|| LoraxError::invalid_argument("attributes must be a map"))?;
-    let mut out = Vec::new();
-    for (k, v) in iter {
-        let key: String = k
-            .decode()
-            .map_err(|_| LoraxError::invalid_argument("attribute keys must be strings"))?;
-        out.push((key, decode_value(v)?));
-    }
-    Ok(out)
-}
-
-fn term_to_text_delta(term: Term) -> LoraxResult<TextDelta> {
-    let env = term.get_env();
-    let attrs = match term.map_get(attributes().to_term(env)) {
-        Ok(a) if a != nil_term(env) => Some(term_to_attrs(a)?.into_iter().collect()),
-        _ => None,
-    };
-    if let Ok(v) = term.map_get(insert().to_term(env)) {
-        let text: String = v
-            .decode()
-            .map_err(|_| LoraxError::invalid_argument("text insert must be a string"))?;
-        Ok(TextDelta::Insert {
-            insert: text,
-            attributes: attrs,
-        })
-    } else if let Ok(v) = term.map_get(retain().to_term(env)) {
-        Ok(TextDelta::Retain {
-            retain: expect_usize(v, "retain")?,
-            attributes: attrs,
-        })
-    } else if let Ok(v) = term.map_get(delete().to_term(env)) {
-        Ok(TextDelta::Delete {
-            delete: expect_usize(v, "delete")?,
-        })
-    } else {
-        Err(LoraxError::invalid_argument(
-            "text delta must have :insert, :retain or :delete",
-        ))
-    }
-}
-
-fn term_to_list_item(term: Term) -> LoraxResult<ListDiffItem> {
-    let env = term.get_env();
-    if let Ok(v) = term.map_get(insert().to_term(env)) {
-        let iter: ListIterator = v
-            .decode()
-            .map_err(|_| LoraxError::invalid_argument("list insert must be a list"))?;
-        let values = iter
-            .map(term_to_value_or_container)
-            .collect::<LoraxResult<Vec<_>>>()?;
-        let is_move = term
-            .map_get(move_().to_term(env))
-            .ok()
-            .and_then(|m| m.decode::<bool>().ok())
-            .unwrap_or(false);
-        Ok(ListDiffItem::Insert {
-            insert: values,
-            is_move,
-        })
-    } else if let Ok(v) = term.map_get(retain().to_term(env)) {
-        Ok(ListDiffItem::Retain {
-            retain: expect_usize(v, "retain")?,
-        })
-    } else if let Ok(v) = term.map_get(delete().to_term(env)) {
-        Ok(ListDiffItem::Delete {
-            delete: expect_usize(v, "delete")?,
-        })
-    } else {
-        Err(LoraxError::invalid_argument(
-            "list delta must have :insert, :retain or :delete",
-        ))
-    }
-}
-
-fn term_to_tree_item(term: Term) -> LoraxResult<TreeDiffItem> {
-    let env = term.get_env();
-    let field = |name: Atom| -> LoraxResult<Term> {
-        term.map_get(name.to_term(env))
-            .map_err(|_| LoraxError::invalid_argument("incomplete tree diff item"))
-    };
-    let target_id = term_to_id(field(target())?)?;
-    let target_id = TreeID::new(target_id.peer, target_id.counter);
-    let act: Atom = field(action())?.decode()?;
-    let fi = || -> LoraxResult<loro::FractionalIndex> {
-        let bin: Binary = field(position())?.decode()?;
-        Ok(loro::FractionalIndex::from_bytes(bin.as_slice().to_vec()))
-    };
-    let action_value = if act == create() {
-        TreeExternalDiff::Create {
-            parent: term_to_tree_parent(field(parent())?)?,
-            index: expect_usize(field(index())?, "index")?,
-            position: fi()?,
-        }
-    } else if act == move_() {
-        TreeExternalDiff::Move {
-            parent: term_to_tree_parent(field(parent())?)?,
-            index: expect_usize(field(index())?, "index")?,
-            position: fi()?,
-            old_parent: term_to_tree_parent(field(old_parent())?)?,
-            old_index: expect_usize(field(old_index())?, "old_index")?,
-        }
-    } else if act == delete() {
-        TreeExternalDiff::Delete {
-            old_parent: term_to_tree_parent(field(old_parent())?)?,
-            old_index: expect_usize(field(old_index())?, "old_index")?,
-        }
-    } else {
-        return Err(LoraxError::invalid_argument("unknown tree diff action"));
-    };
-    Ok(TreeDiffItem {
-        target: target_id,
-        action: action_value,
-    })
-}
-
-fn term_to_diff(term: Term) -> LoraxResult<Diff<'static>> {
-    let bad = || LoraxError::invalid_argument("invalid diff: expected {kind, payload}");
-    if term.decode::<Atom>().ok() == Some(unknown()) {
-        return Ok(Diff::Unknown);
-    }
-    let (kind, payload): (Atom, Term) = term.decode().map_err(|_| bad())?;
-    let items = || -> LoraxResult<Vec<Term>> {
-        let iter: ListIterator = payload.decode().map_err(|_| bad())?;
-        Ok(iter.collect())
-    };
-    if kind == text() {
-        Ok(Diff::Text(
-            items()?
-                .into_iter()
-                .map(term_to_text_delta)
-                .collect::<LoraxResult<_>>()?,
-        ))
-    } else if kind == list() {
-        Ok(Diff::List(
-            items()?
-                .into_iter()
-                .map(term_to_list_item)
-                .collect::<LoraxResult<_>>()?,
-        ))
-    } else if kind == map() {
-        let iter = MapIterator::new(payload).ok_or_else(bad)?;
-        let mut updated = Vec::new();
-        for (k, v) in iter {
-            let key: String = k
-                .decode()
-                .map_err(|_| LoraxError::invalid_argument("map diff keys must be strings"))?;
-            let value = if v.decode::<Atom>().ok() == Some(atoms::deleted()) {
-                None
-            } else {
-                Some(term_to_value_or_container(v)?)
-            };
-            updated.push((Cow::Owned(key), value));
-        }
-        Ok(Diff::Map(MapDelta {
-            updated: updated.into_iter().collect(),
-        }))
-    } else if kind == tree() {
-        let diff = items()?
-            .into_iter()
-            .map(term_to_tree_item)
-            .collect::<LoraxResult<Vec<_>>>()?;
-        Ok(Diff::Tree(Cow::Owned(TreeDiff { diff })))
-    } else if kind == counter() {
-        Ok(Diff::Counter(payload.decode::<f64>().map_err(|_| bad())?))
-    } else {
-        Err(bad())
-    }
 }
 
 fn term_to_batch(term: Term) -> LoraxResult<DiffBatch> {
@@ -787,7 +371,7 @@ fn term_to_batch(term: Term) -> LoraxResult<DiffBatch> {
             .map_get(self::diff().to_term(env))
             .map_err(|_| missing())?;
         batch
-            .push(parse_container_id(id)?, term_to_diff(d)?)
+            .push(parse_container_id(id)?, crate::diff::decode_diff(d)?)
             .map_err(|_| LoraxError::invalid_argument("duplicate container in diff"))?;
     }
     batch.set_full_state(true);
