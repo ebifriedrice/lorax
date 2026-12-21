@@ -12,15 +12,20 @@ defmodule Lorax.Event do
       `path` lists map keys, list indexes and `{peer, counter}` tree node ids leading to the
       container.
 
-  Diffs are tagged tuples:
+  Diffs are tagged tuples, identical to those returned by `Lorax.Doc.diff/3`:
 
-    * `{:text, [%{insert: s} | %{insert: s, attributes: map} | %{retain: n} | %{retain: n, attributes: map} | %{delete: n}]}`
-    * `{:list, [%{insert: [value]} | %{retain: n} | %{delete: n}]}` (also used for movable lists)
+    * `{:text, [%{insert: s} | %{retain: n} | %{delete: n}]}`; insert and retain items carry
+      `attributes: map` only when there are attributes.
+    * `{:list, [%{insert: [value], move: boolean} | %{retain: n} | %{delete: n}]}` (also used
+      for movable lists).
     * `{:map, %{key => value | :deleted}}`
-    * `{:tree, [%{action: :create | :move | :delete, target: {peer, counter}, ...}]}` with
-      `:parent` and `:index` for creates and moves, and `:old_parent` and `:old_index` for
-      moves and deletes; parents are `{peer, counter}`, `nil` for the root or `:deleted`.
+    * `{:tree, [item]}` where each item has `action: :create | :move | :delete` and
+      `target: {peer, counter}`, plus `parent`, `index` and `position` (the fractional index
+      as a binary) for creates and moves, and `old_parent` and `old_index` for moves and
+      deletes. Parents are `{peer, counter}`, `nil` for the root level, `:deleted`, or
+      `:unexist` for a parent that never existed.
     * `{:counter, float}`
+    * `:unknown`
 
   Values that are containers arrive as container structs such as `%Lorax.Map{}`.
   """
@@ -28,7 +33,31 @@ defmodule Lorax.Event do
   defstruct [:by, :origin, :current_target, events: []]
 
   @type path_item :: String.t() | non_neg_integer() | {non_neg_integer(), integer()}
-  @type diff :: {:text | :list | :map | :tree | :counter | :unknown, term()}
+  @type tree_parent :: {non_neg_integer(), integer()} | nil | :deleted | :unexist
+  @type text_item ::
+          %{required(:insert) => String.t(), optional(:attributes) => map()}
+          | %{required(:retain) => non_neg_integer(), optional(:attributes) => map()}
+          | %{delete: non_neg_integer()}
+  @type list_item ::
+          %{insert: [term()], move: boolean()}
+          | %{retain: non_neg_integer()}
+          | %{delete: non_neg_integer()}
+  @type tree_item :: %{
+          required(:action) => :create | :move | :delete,
+          required(:target) => {non_neg_integer(), integer()},
+          optional(:parent) => tree_parent(),
+          optional(:index) => non_neg_integer(),
+          optional(:position) => binary(),
+          optional(:old_parent) => tree_parent(),
+          optional(:old_index) => non_neg_integer()
+        }
+  @type diff ::
+          {:text, [text_item()]}
+          | {:list, [list_item()]}
+          | {:map, %{String.t() => term()}}
+          | {:tree, [tree_item()]}
+          | {:counter, float()}
+          | :unknown
   @type container_event :: %{target: String.t(), path: [path_item()], diff: diff()}
 
   @type t :: %__MODULE__{

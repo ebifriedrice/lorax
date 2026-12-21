@@ -32,19 +32,12 @@ defmodule Lorax.Doc do
   @type path_element :: String.t() | non_neg_integer() | {peer_id(), integer()}
   @typedoc """
   The difference between two versions: one entry per changed container, in the order Loro
-  produced them. The `diff` payload depends on the container kind:
-
-    * `{:text, [%{insert: s, attributes: map} | %{retain: n, attributes: map} | %{delete: n}]}`
-    * `{:list, [%{insert: [value], move: boolean} | %{retain: n} | %{delete: n}]}`
-    * `{:map, %{key => value | :deleted}}`
-    * `{:tree, [%{target: id, action: :create | :move | :delete, ...}]}`
-    * `{:counter, float}`
-    * `:unknown`
-
-  Containers inside values are `Lorax.*` structs, which keep the diff applicable to any
-  document.
+  produced them. The `diff` payload has the same shapes as in `Lorax.Event` (see
+  `t:Lorax.Event.diff/0`); text `:attributes` appear only when non-empty, the tree root parent
+  is `nil`, and containers inside values are `Lorax.*` structs, which keep the diff applicable
+  to any document.
   """
-  @type diff :: [%{container: String.t(), diff: term()}]
+  @type diff :: [%{container: String.t(), diff: Lorax.Event.diff()}]
   @type change :: %{
           id: {peer_id(), integer()},
           lamport: non_neg_integer(),
@@ -490,6 +483,31 @@ defmodule Lorax.Doc do
           update: Lorax.Cursor.t() | nil
         }
   def cursor_pos!(doc, cursor), do: bang(cursor_pos(doc, cursor))
+
+  # -- Subscriptions -----------------------------------------------------------------------------
+
+  @doc "Subscribes `pid` (default: the caller) to every change of the document. See `Lorax.Events`."
+  @spec subscribe(t(), pid()) :: {:ok, Lorax.Subscription.t()} | {:error, Lorax.Error.t()}
+  defdelegate subscribe(doc, pid \\ self()), to: Lorax.Events
+
+  @doc "Subscribes `pid` to a single container of the document. See `Lorax.Events.subscribe/3`."
+  @spec subscribe(t(), struct() | String.t(), pid()) ::
+          {:ok, Lorax.Subscription.t()} | {:error, Lorax.Error.t()}
+  defdelegate subscribe(doc, container, pid), to: Lorax.Events
+
+  @doc "Subscribes `pid` to local update binaries. See `Lorax.Events.subscribe_local_update/2`."
+  @spec subscribe_local_update(t(), pid()) ::
+          {:ok, Lorax.Subscription.t()} | {:error, Lorax.Error.t()}
+  defdelegate subscribe_local_update(doc, pid \\ self()), to: Lorax.Events
+
+  @doc "Subscribes `pid` to a JSONPath query. See `Lorax.Events.subscribe_jsonpath/3`."
+  @spec subscribe_jsonpath(t(), String.t(), pid()) ::
+          {:ok, Lorax.Subscription.t()} | {:error, Lorax.Error.t()}
+  defdelegate subscribe_jsonpath(doc, path, pid \\ self()), to: Lorax.Events
+
+  @doc "Cancels a subscription. See `Lorax.Events.unsubscribe/1`."
+  @spec unsubscribe(Lorax.Subscription.t()) :: :ok
+  defdelegate unsubscribe(subscription), to: Lorax.Events
 
   defp unit({:ok, :ok}), do: :ok
   defp unit({:error, _} = error), do: error
