@@ -1,0 +1,112 @@
+defmodule Lorax.Subscription do
+  @moduledoc """
+  A live subscription returned by `Lorax.Events`.
+
+  `:id` is the integer that tags every message sent for this subscription. The subscription
+  stays active as long as the struct (its `:ref`) is reachable; once the last copy is
+  garbage collected it is cancelled. Call `Lorax.Events.unsubscribe/1` to cancel it eagerly.
+  """
+
+  defstruct [:ref, :id]
+
+  @type t :: %__MODULE__{ref: reference(), id: pos_integer()}
+
+  defimpl Inspect do
+    def inspect(%{id: id}, _opts), do: "#Lorax.Subscription<#{id}>"
+  end
+end
+
+defmodule Lorax.Events do
+  @moduledoc """
+  Subscriptions to document changes.
+
+  Loro emits events when a transaction is committed, so edits are only reported after
+  `Lorax.Doc.commit/2` (or an import or checkout). Callbacks never run user code inside
+  the NIF; events are queued and a dedicated native thread sends them to the subscriber
+  process as messages:
+
+    * `{:lorax_event, id, %Lorax.Event{}}` for `subscribe/2`
+    * `{:lorax_local_update, id, binary}` for `subscribe_local_update/2`, where `binary` is an
+      update that can be fed to `Lorax.Doc.import/3` on another replica
+
+  `id` is the `:id` of the returned `Lorax.Subscription`. Delivery is asynchronous, and
+  messages of one subscription arrive in commit order.
+
+  ## Example
+
+      {:ok, sub} = Lorax.Events.subscribe(doc)
+      :ok = Lorax.Map.put(map, "k", "v")
+      :ok = Lorax.Doc.commit(doc)
+
+      receive do
+        {:lorax_event, id, %Lorax.Event{by: :local}} when id == sub.id -> :ok
+      end
+  """
+
+  alias Lorax.{Native, Subscription}
+
+  @type target :: Lorax.Doc.t() | struct()
+
+  @doc """
+  Subscribes `pid` (default: the caller) to changes of a document or a single container.
+
+  Passing a `Lorax.Doc` reports every change; passing a container struct reports changes
+  to that container and its descendants.
+  """
+  @spec subscribe(target(), pid()) :: {:ok, Subscription.t()} | {:error, Lorax.Error.t()}
+  def subscribe(target, pid \\ self())
+
+  def subscribe(%Lorax.Doc{ref: ref}, pid) when is_pid(pid) do
+    wrap(Native.events_subscribe_root(ref, pid))
+  end
+
+  def subscribe(%{__struct__: _, ref: ref, id: id}, pid) when is_binary(id) and is_pid(pid) do
+    wrap(Native.events_subscribe_handle(ref, pid))
+  end
+
+  @doc """
+  Subscribes to a single container of `doc`.
+
+  The container is given as a container struct or a container id string.
+  """
+  @spec subscribe(Lorax.Doc.t(), struct() | String.t(), pid()) ::
+          {:ok, Subscription.t()} | {:error, Lorax.Error.t()}
+  def subscribe(%Lorax.Doc{ref: ref}, container, pid) when is_pid(pid) do
+    wrap(Native.events_subscribe_container(ref, container_id(container), pid))
+  end
+
+  @doc "Like `subscribe/2` but raises on error."
+  @spec subscribe!(target(), pid()) :: Subscription.t()
+  def subscribe!(target, pid \\ self()), do: bang(subscribe(target, pid))
+
+  @doc """
+  Subscribes `pid` to the update binaries produced by local commits of `doc`.
+
+  Useful to stream changes to other replicas or to persist them.
+  """
+  @spec subscribe_local_update(Lorax.Doc.t(), pid()) ::
+          {:ok, Subscription.t()} | {:error, Lorax.Error.t()}
+  def subscribe_local_update(%Lorax.Doc{ref: ref}, pid \\ self()) when is_pid(pid) do
+    wrap(Native.events_subscribe_local_update(ref, pid))
+  end
+
+  @doc "Like `subscribe_local_update/2` but raises on error."
+  @spec subscribe_local_update!(Lorax.Doc.t(), pid()) :: Subscription.t()
+  def subscribe_local_update!(doc, pid \\ self()), do: bang(subscribe_local_update(doc, pid))
+
+  @doc "Cancels a subscription. Messages already queued may still arrive."
+  @spec unsubscribe(Subscription.t()) :: :ok
+  def unsubscribe(%Subscription{ref: ref}) do
+    {:ok, :ok} = Native.events_unsubscribe(ref)
+    :ok
+  end
+
+  defp container_id(id) when is_binary(id), do: id
+  defp container_id(%{id: id}) when is_binary(id), do: id
+
+  defp wrap({:ok, {ref, id}}), do: {:ok, %Subscription{ref: ref, id: id}}
+  defp wrap({:error, _} = error), do: error
+
+  defp bang({:ok, value}), do: value
+  defp bang({:error, error}), do: raise(error)
+end

@@ -3,6 +3,14 @@ defmodule Lorax.Native.Events do
 
   defmacro __using__(_opts) do
     quote do
+      def events_subscribe_root(_doc, _pid), do: :erlang.nif_error(:nif_not_loaded)
+
+      def events_subscribe_container(_doc, _container_id, _pid),
+        do: :erlang.nif_error(:nif_not_loaded)
+
+      def events_subscribe_local_update(_doc, _pid), do: :erlang.nif_error(:nif_not_loaded)
+      def events_subscribe_handle(_handle, _pid), do: :erlang.nif_error(:nif_not_loaded)
+      def events_unsubscribe(_sub), do: :erlang.nif_error(:nif_not_loaded)
     end
   end
 end
