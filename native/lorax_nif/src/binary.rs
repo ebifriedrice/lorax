@@ -1,11 +1,27 @@
 //! Zero-copy binary output helper.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use loro::{LoroBinaryValue, LoroStringValue};
 use rustler::{Binary, Encoder, Env, NewBinary, Resource, ResourceArc, Term};
 
+/// Default for the zero-copy threshold, in bytes.
+pub const DEFAULT_COPY_THRESHOLD: usize = 64;
+
+static COPY_THRESHOLD: AtomicUsize = AtomicUsize::new(DEFAULT_COPY_THRESHOLD);
+
 /// Outputs shorter than this are copied into a heap binary; larger ones are moved into an
 /// [`OwnedBytes`] resource and exposed as a resource binary that points at Rust memory.
-pub const COPY_THRESHOLD: usize = 64;
+pub fn copy_threshold() -> usize {
+    COPY_THRESHOLD.load(Ordering::Relaxed)
+}
+
+/// Change the zero-copy threshold for every output produced from now on.
+#[rustler::nif]
+fn set_copy_threshold(bytes: usize) -> rustler::Atom {
+    COPY_THRESHOLD.store(bytes, Ordering::Relaxed);
+    crate::atoms::ok()
+}
 
 /// Owner of the memory behind a resource binary. The BEAM garbage collector drops it once the
 /// last binary referencing it is gone.
@@ -39,7 +55,7 @@ where
     T: AsRef<[u8]> + Send + Sync + 'static,
 {
     let len = owner.as_ref().len();
-    if len < COPY_THRESHOLD {
+    if len < copy_threshold() {
         return copy_to_term(env, owner.as_ref());
     }
     let resource = ResourceArc::new(OwnedBytes(Box::new(owner)));
@@ -57,7 +73,7 @@ pub fn copy_to_term<'a>(env: Env<'a>, bytes: &[u8]) -> Term<'a> {
 /// Borrowed string to binary. Large strings must be copied once into an owned buffer because
 /// the borrow cannot outlive the call.
 pub fn str_to_term<'a>(env: Env<'a>, s: &str) -> Term<'a> {
-    if s.len() < COPY_THRESHOLD {
+    if s.len() < copy_threshold() {
         copy_to_term(env, s.as_bytes())
     } else {
         to_term_bytes(env, Box::<[u8]>::from(s.as_bytes()))

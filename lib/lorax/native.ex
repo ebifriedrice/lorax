@@ -36,6 +36,7 @@ defmodule Lorax.Native do
   end
 
   use Lorax.Native.Doc
+  use Lorax.Native.Memory
   use Lorax.Native.Map
   use Lorax.Native.List
   use Lorax.Native.MovableList
