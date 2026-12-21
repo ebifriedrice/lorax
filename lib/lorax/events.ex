@@ -28,6 +28,10 @@ defmodule Lorax.Events do
     * `{:lorax_event, id, %Lorax.Event{}}` for `subscribe/2`
     * `{:lorax_local_update, id, binary}` for `subscribe_local_update/2`, where `binary` is an
       update that can be fed to `Lorax.Doc.import/3` on another replica
+    * `{:lorax_jsonpath, id}` for `subscribe_jsonpath/3`
+    * `{:lorax_ephemeral, id, %{by: ..., added: [k], updated: [k], removed: [k]}}` and
+      `{:lorax_ephemeral_update, id, binary}` for `Lorax.EphemeralStore.subscribe/2` and
+      `Lorax.EphemeralStore.subscribe_local_update/2`
 
   `id` is the `:id` of the returned `Lorax.Subscription`. Delivery is asynchronous, and
   messages of one subscription arrive in commit order.
@@ -93,6 +97,20 @@ defmodule Lorax.Events do
   @doc "Like `subscribe_local_update/2` but raises on error."
   @spec subscribe_local_update!(Lorax.Doc.t(), pid()) :: Subscription.t()
   def subscribe_local_update!(doc, pid \\ self()), do: bang(subscribe_local_update(doc, pid))
+
+  @doc """
+  Subscribes `pid` to a JSONPath query over `doc`.
+
+  The subscriber receives `{:lorax_jsonpath, id}` whenever a change might affect the query
+  result. The message carries no payload: it is a hint to re-run `Lorax.Doc.jsonpath/2`, and
+  it may fire when the result turns out unchanged.
+  """
+  @spec subscribe_jsonpath(Lorax.Doc.t(), String.t(), pid()) ::
+          {:ok, Subscription.t()} | {:error, Lorax.Error.t()}
+  def subscribe_jsonpath(%Lorax.Doc{ref: ref}, path, pid \\ self())
+      when is_binary(path) and is_pid(pid) do
+    wrap(Native.events_subscribe_jsonpath(ref, path, pid))
+  end
 
   @doc "Cancels a subscription. Messages already queued may still arrive."
   @spec unsubscribe(Subscription.t()) :: :ok

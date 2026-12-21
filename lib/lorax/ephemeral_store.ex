@@ -80,7 +80,31 @@ defmodule Lorax.EphemeralStore do
     end
   end
 
+  @doc """
+  Subscribes `pid` (default: the caller) to changes of the store.
+
+  Messages are `{:lorax_ephemeral, id, %{by: :local | :import | :timeout, added: [key],
+  updated: [key], removed: [key]}}`, where `id` is the `:id` of the returned subscription.
+  """
+  @spec subscribe(t(), pid()) :: {:ok, Lorax.Subscription.t()} | {:error, Lorax.Error.t()}
+  def subscribe(%__MODULE__{ref: ref}, pid \\ self()) when is_pid(pid),
+    do: wrap(Native.events_subscribe_ephemeral(ref, pid))
+
+  @doc """
+  Subscribes `pid` to the encoded updates produced by local `set/3` and `delete/2` calls.
+
+  Messages are `{:lorax_ephemeral_update, id, binary}`; feed the binary to `apply/2` on
+  another store. Large binaries reference Rust memory without copying.
+  """
+  @spec subscribe_local_update(t(), pid()) ::
+          {:ok, Lorax.Subscription.t()} | {:error, Lorax.Error.t()}
+  def subscribe_local_update(%__MODULE__{ref: ref}, pid \\ self()) when is_pid(pid),
+    do: wrap(Native.events_subscribe_ephemeral_local_update(ref, pid))
+
   @doc "Removes expired entries."
   @spec remove_outdated(t()) :: :ok
   def remove_outdated(%__MODULE__{ref: ref}), do: Native.ephemeral_remove_outdated(ref)
+
+  defp wrap({:ok, {ref, id}}), do: {:ok, %Lorax.Subscription{ref: ref, id: id}}
+  defp wrap({:error, _} = error), do: error
 end
