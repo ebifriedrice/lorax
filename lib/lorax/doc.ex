@@ -486,7 +486,7 @@ defmodule Lorax.Doc do
 
   # -- Subscriptions -----------------------------------------------------------------------------
 
-  @doc "Subscribes `pid` (default: the caller) to every change of the document. See `Lorax.Events`."
+  @doc "Subscribes `pid` (default: the caller) to every change of the document, until it unsubscribes or `pid` exits. See `Lorax.Events`."
   @spec subscribe(t(), pid()) :: {:ok, Lorax.Subscription.t()} | {:error, Lorax.Error.t()}
   defdelegate subscribe(doc, pid \\ self()), to: Lorax.Events
 
@@ -505,7 +505,7 @@ defmodule Lorax.Doc do
           {:ok, Lorax.Subscription.t()} | {:error, Lorax.Error.t()}
   defdelegate subscribe_jsonpath(doc, path, pid \\ self()), to: Lorax.Events
 
-  @doc "Cancels a subscription. See `Lorax.Events.unsubscribe/1`."
+  @doc "Cancels a subscription (idempotent). See `Lorax.Events.unsubscribe/1`."
   @spec unsubscribe(Lorax.Subscription.t()) :: :ok
   defdelegate unsubscribe(subscription), to: Lorax.Events
 

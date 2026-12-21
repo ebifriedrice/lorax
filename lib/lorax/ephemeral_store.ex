@@ -85,6 +85,9 @@ defmodule Lorax.EphemeralStore do
 
   Messages are `{:lorax_ephemeral, id, %{by: :local | :import | :timeout, added: [key],
   updated: [key], removed: [key]}}`, where `id` is the `:id` of the returned subscription.
+
+  The subscription lasts until `Lorax.Events.unsubscribe/1` or until `pid` exits; dropping the
+  returned struct does not cancel it.
   """
   @spec subscribe(t(), pid()) :: {:ok, Lorax.Subscription.t()} | {:error, Lorax.Error.t()}
   def subscribe(%__MODULE__{ref: ref}, pid \\ self()) when is_pid(pid),
@@ -94,7 +97,8 @@ defmodule Lorax.EphemeralStore do
   Subscribes `pid` to the encoded updates produced by local `set/3` and `delete/2` calls.
 
   Messages are `{:lorax_ephemeral_update, id, binary}`; feed the binary to `apply/2` on
-  another store. Large binaries reference Rust memory without copying.
+  another store. Large binaries reference Rust memory without copying. The subscription lasts
+  until `Lorax.Events.unsubscribe/1` or until `pid` exits.
   """
   @spec subscribe_local_update(t(), pid()) ::
           {:ok, Lorax.Subscription.t()} | {:error, Lorax.Error.t()}

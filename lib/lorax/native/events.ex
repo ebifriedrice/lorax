@@ -17,6 +17,7 @@ defmodule Lorax.Native.Events do
         do: :erlang.nif_error(:nif_not_loaded)
 
       def events_unsubscribe(_sub), do: :erlang.nif_error(:nif_not_loaded)
+      def events_alive(_sub), do: :erlang.nif_error(:nif_not_loaded)
     end
   end
 end

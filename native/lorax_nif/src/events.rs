@@ -7,6 +7,7 @@
 //! Callbacks never take a lock, so they cannot deadlock with the NIF that triggered them.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -235,11 +236,52 @@ fn encode_event<'a>(env: Env<'a>, event: &OwnedEvent) -> Term<'a> {
 type Doc = ResourceArc<DocResource>;
 type SubReply = LoraxResult<(ResourceArc<SubscriptionResource>, u64)>;
 
-fn wrap(sub: loro::Subscription, id: u64) -> SubReply {
-    Ok((
-        ResourceArc::new(SubscriptionResource(Mutex::new(Some(sub)))),
+/// Subscriptions that are currently active. The registry owns a strong reference to each
+/// subscription resource, so a subscription outlives every Elixir copy of its handle and
+/// ends only through `events_unsubscribe` or the exit of the receiving process. Event
+/// callbacks never touch the registry.
+static REGISTRY: Mutex<Option<HashMap<u64, ResourceArc<SubscriptionResource>>>> = Mutex::new(None);
+
+fn with_registry<R>(
+    f: impl FnOnce(&mut HashMap<u64, ResourceArc<SubscriptionResource>>) -> R,
+) -> R {
+    let mut guard = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
+    f(guard.get_or_insert_with(HashMap::new))
+}
+
+/// Detaches a subscription from Loro and forgets it. Idempotent. The registry lock is
+/// released before the Loro subscription is dropped, because dropping takes Loro's own
+/// locks.
+pub fn release(sub: &SubscriptionResource) {
+    let entry = with_registry(|r| r.remove(&sub.id));
+    let taken = sub
+        .subscription
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
+    drop(taken);
+    drop(entry);
+}
+
+fn wrap(env: Env, sub: loro::Subscription, id: u64, pid: LocalPid) -> SubReply {
+    let resource = ResourceArc::new(SubscriptionResource {
         id,
-    ))
+        subscription: Mutex::new(Some(sub)),
+        monitor: Mutex::new(None),
+    });
+    with_registry(|r| r.insert(id, resource.clone()));
+    match env.monitor(&resource, &pid) {
+        Some(monitor) => {
+            *resource.monitor.lock().unwrap_or_else(|e| e.into_inner()) = Some(monitor);
+            Ok((resource, id))
+        }
+        None => {
+            release(&resource);
+            Err(LoraxError::invalid_argument(
+                "cannot subscribe: the receiving process is not alive",
+            ))
+        }
+    }
 }
 
 fn event_callback(pid: LocalPid, id: u64) -> loro::event::Subscriber {
@@ -250,23 +292,23 @@ fn event_callback(pid: LocalPid, id: u64) -> loro::event::Subscriber {
 }
 
 #[rustler::nif]
-fn events_subscribe_root(doc: Doc, pid: LocalPid) -> SubReply {
+fn events_subscribe_root(env: Env, doc: Doc, pid: LocalPid) -> SubReply {
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    wrap(doc.0.subscribe_root(event_callback(pid, id)), id)
+    wrap(env, doc.0.subscribe_root(event_callback(pid, id)), id, pid)
 }
 
 #[rustler::nif]
-fn events_subscribe_container(doc: Doc, container_id: &str, pid: LocalPid) -> SubReply {
+fn events_subscribe_container(env: Env, doc: Doc, container_id: &str, pid: LocalPid) -> SubReply {
     let cid = ContainerID::try_from(container_id)
         .map_err(|_| LoraxError::invalid_argument("invalid container id"))?;
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    wrap(doc.0.subscribe(&cid, event_callback(pid, id)), id)
+    wrap(env, doc.0.subscribe(&cid, event_callback(pid, id)), id, pid)
 }
 
 /// Subscribe through a container handle (the `ref` of any container struct), using the
 /// document the container is attached to.
 #[rustler::nif]
-fn events_subscribe_handle(handle: Term, pid: LocalPid) -> SubReply {
+fn events_subscribe_handle(env: Env, handle: Term, pid: LocalPid) -> SubReply {
     macro_rules! try_kinds {
         ($($res:ty),*) => {$(
             if let Ok(c) = handle.decode::<ResourceArc<$res>>() {
@@ -274,7 +316,7 @@ fn events_subscribe_handle(handle: Term, pid: LocalPid) -> SubReply {
                 let sub = c.0.subscribe(event_callback(pid, id)).ok_or_else(|| {
                     LoraxError::new("detached", "cannot subscribe to a detached container")
                 })?;
-                return wrap(sub, id);
+                return wrap(env, sub, id, pid);
             }
         )*};
     }
@@ -290,18 +332,18 @@ fn events_subscribe_handle(handle: Term, pid: LocalPid) -> SubReply {
 }
 
 #[rustler::nif]
-fn events_subscribe_local_update(doc: Doc, pid: LocalPid) -> SubReply {
+fn events_subscribe_local_update(env: Env, doc: Doc, pid: LocalPid) -> SubReply {
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let tx = dispatcher().clone();
     let sub = doc.0.subscribe_local_update(Box::new(move |bytes| {
         let _ = tx.send(Message::LocalUpdate(pid, id, bytes.clone()));
         true
     }));
-    wrap(sub, id)
+    wrap(env, sub, id, pid)
 }
 
 #[rustler::nif]
-fn events_subscribe_jsonpath(doc: Doc, path: &str, pid: LocalPid) -> SubReply {
+fn events_subscribe_jsonpath(env: Env, doc: Doc, path: &str, pid: LocalPid) -> SubReply {
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let tx = dispatcher().clone();
     let sub = doc.0.subscribe_jsonpath(
@@ -310,11 +352,15 @@ fn events_subscribe_jsonpath(doc: Doc, path: &str, pid: LocalPid) -> SubReply {
             let _ = tx.send(Message::JsonPath(pid, id));
         }),
     )?;
-    wrap(sub, id)
+    wrap(env, sub, id, pid)
 }
 
 #[rustler::nif]
-fn events_subscribe_ephemeral(store: ResourceArc<EphemeralResource>, pid: LocalPid) -> SubReply {
+fn events_subscribe_ephemeral(
+    env: Env,
+    store: ResourceArc<EphemeralResource>,
+    pid: LocalPid,
+) -> SubReply {
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let tx = dispatcher().clone();
     let sub = store.0.subscribe(Box::new(move |e: &EphemeralStoreEvent| {
@@ -326,11 +372,12 @@ fn events_subscribe_ephemeral(store: ResourceArc<EphemeralResource>, pid: LocalP
         };
         tx.send(Message::Ephemeral(pid, id, owned)).is_ok()
     }));
-    wrap(sub, id)
+    wrap(env, sub, id, pid)
 }
 
 #[rustler::nif]
 fn events_subscribe_ephemeral_local_update(
+    env: Env,
     store: ResourceArc<EphemeralResource>,
     pid: LocalPid,
 ) -> SubReply {
@@ -340,12 +387,20 @@ fn events_subscribe_ephemeral_local_update(
         tx.send(Message::EphemeralUpdate(pid, id, bytes.clone()))
             .is_ok()
     }));
-    wrap(sub, id)
+    wrap(env, sub, id, pid)
 }
 
 #[rustler::nif]
-fn events_unsubscribe(sub: ResourceArc<SubscriptionResource>) -> LoraxResult<Atom> {
-    let taken = sub.0.lock().unwrap_or_else(|e| e.into_inner()).take();
-    drop(taken);
+fn events_unsubscribe(env: Env, sub: ResourceArc<SubscriptionResource>) -> LoraxResult<Atom> {
+    let monitor = sub.monitor.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some(monitor) = monitor {
+        env.demonitor(&sub, &monitor);
+    }
+    release(&sub);
     Ok(atoms::ok())
+}
+
+#[rustler::nif]
+fn events_alive(sub: ResourceArc<SubscriptionResource>) -> bool {
+    with_registry(|r| r.contains_key(&sub.id))
 }

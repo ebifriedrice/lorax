@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use loro::awareness::EphemeralStore;
 use loro::{LoroCounter, LoroDoc, LoroList, LoroMap, LoroMovableList, LoroText, LoroTree};
 use loro::{Subscription, UndoManager};
-use rustler::Resource;
+use rustler::{Env, LocalPid, Monitor, Resource};
 
 pub struct DocResource(pub LoroDoc);
 pub struct MapResource(pub LoroMap);
@@ -17,7 +17,11 @@ pub struct TreeResource(pub LoroTree);
 pub struct CounterResource(pub LoroCounter);
 pub struct UndoResource(pub Mutex<UndoManager>);
 pub struct EphemeralResource(pub EphemeralStore);
-pub struct SubscriptionResource(pub Mutex<Option<Subscription>>);
+pub struct SubscriptionResource {
+    pub id: u64,
+    pub subscription: Mutex<Option<Subscription>>,
+    pub monitor: Mutex<Option<Monitor>>,
+}
 
 #[rustler::resource_impl]
 impl Resource for DocResource {}
@@ -38,7 +42,13 @@ impl Resource for UndoResource {}
 #[rustler::resource_impl]
 impl Resource for EphemeralResource {}
 #[rustler::resource_impl]
-impl Resource for SubscriptionResource {}
+impl Resource for SubscriptionResource {
+    const IMPLEMENTS_DOWN: bool = true;
+
+    fn down<'a>(&'a self, _env: Env<'a>, _pid: LocalPid, _monitor: Monitor) {
+        crate::events::release(self);
+    }
+}
 
 // Loro handles contain interior mutability, which keeps the compiler from deriving the unwind
 // markers that rustler requires of NIF argument and return types. Panics are caught at the NIF
