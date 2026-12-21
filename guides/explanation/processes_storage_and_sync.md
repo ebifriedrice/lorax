@@ -30,10 +30,17 @@ shrinks, with the storage as the source of truth. Hibernation shrinks the heap o
 document in the meantime.
 
 Documents are `:transient`: a crash is followed by a restart and a reload from the storage, a
-normal stop is not. If an edit function raises, the process crashes with it. That drops the
-half-staged operations, which could not be rolled back anyway, and restores the last stored
-state. The price is the subscribers, who have to subscribe again, and that is why events carry
-the document id and `Lorax.whereis/2` is cheap.
+normal stop is not. A crash costs the subscribers, who have to subscribe again, so the failures
+that a caller can cause are kept away from it. If an edit function raises, throws or exits, the
+operations it staged cannot be taken back one by one, but the storage holds the last state that
+was acknowledged. The process therefore rebuilds the document from it, with the same peer id,
+and keeps its pid, subscribers and place in the cluster. Nothing about the failed edit reaches
+the storage, the subscribers or the other copies, and the failure is raised again in the caller
+with its original stacktrace, the way `Agent.get/3` does it. The rebuild costs a load, which
+is the price of a failed edit and nothing else, and an undo history starts again from empty.
+A failing `read/3` needs no rollback, only a caller that receives the error. What still crashes
+the process is a storage that cannot take an update, since the document could no longer promise
+what it acknowledges.
 
 ## Append, then compact
 

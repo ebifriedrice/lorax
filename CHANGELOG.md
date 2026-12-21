@@ -33,7 +33,8 @@ Initial release, tracking Loro 1.21.2.
   `version/1`, `subscribe/2`, `undo/1`, `redo/1` and `compact/1`. It loads from its storage,
   appends every local and imported update as it happens, compacts into a snapshot after
   `:compact_every` updates and on shutdown, stops when idle and restarts from storage after a
-  crash. Everything works with no configuration.
+  crash. An `edit/3` or `read/3` function that raises, throws or exits does not crash the
+  document: the edit is rolled back from the storage and the failure is re-raised in the caller. Everything works with no configuration.
 - Cluster sync over OTP `:pg`: copies of a document that share a scope broadcast their updates,
   catch up when they join, and repair missed messages by exchanging version vectors every
   `:sync_interval`. `cluster: false` keeps a document local, and the scope is configurable.
