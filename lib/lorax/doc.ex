@@ -119,7 +119,7 @@ defmodule Lorax.Doc do
   @doc "Sets the peer id. Fails if the document already has operations from another peer id."
   @spec set_peer_id(t(), peer_id()) :: :ok | {:error, Lorax.Error.t()}
   def set_peer_id(%__MODULE__{ref: ref}, peer_id) when is_integer(peer_id) and peer_id >= 0 do
-    Native.doc_set_peer_id(ref, peer_id)
+    with {:ok, :ok} <- Native.doc_set_peer_id(ref, peer_id), do: :ok
   end
 
   @doc "Version vector of the operation log, as `%{peer_id => counter}`."
