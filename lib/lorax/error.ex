@@ -24,6 +24,7 @@ defmodule Lorax.Error do
   | `:transaction`       | A transaction could not be started or finished.                       |
   | `:undo`              | An undo or redo operation failed.                                     |
   | `:encode`            | Data could not be encoded.                                            |
+  | `:memory_limit_exceeded` | A memory budget (`:max_doc_bytes`, `:max_import_blob_bytes`, `:max_pending_bytes`) would be exceeded. See `Lorax.Config`. |
   | `:timeout`           | `Lorax.Text.update/2` or `Lorax.Text.update_by_line/2` gave up diffing. |
   | `:unknown`           | Any other failure.                                                    |
 
@@ -50,6 +51,7 @@ defmodule Lorax.Error do
           | :transaction
           | :undo
           | :encode
+          | :memory_limit_exceeded
           | :timeout
           | :unknown
 

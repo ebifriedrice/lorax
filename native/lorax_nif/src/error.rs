@@ -53,6 +53,9 @@ impl Encoder for LoraxError {
 
 impl From<LoroError> for LoraxError {
     fn from(err: LoroError) -> Self {
+        if err.memory_limit_info().is_some() {
+            return Self::new("memory_limit_exceeded", err.to_string());
+        }
         let kind = match &err {
             LoroError::DecodeVersionVectorError
             | LoroError::DecodeError(_)
