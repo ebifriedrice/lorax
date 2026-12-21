@@ -18,11 +18,10 @@ defmodule Lorax.Text do
   its edges is configured per document with `configure_styles/2`, and has to be configured
   before the mark is created. Marked text shows up as `:attributes` in `to_delta/1`.
 
-  ## Zero copy
+  ## Binaries
 
-  `to_string/1` moves the string Loro already holds into a resource binary when it is 64 bytes
-  or longer, so reading a large text does not copy it. The binary keeps the Rust memory alive
-  until it is garbage collected.
+  `to_string/1` returns a resource binary backed by native memory when the text is 64 bytes or
+  longer. See [Zero copy across the NIF boundary](zero_copy_across_the_nif_boundary.md).
 
   ## Delta format
 
@@ -31,7 +30,14 @@ defmodule Lorax.Text do
       [%{insert: "Hello", attributes: %{"bold" => true}}, %{insert: " world"}]
       [%{retain: 5}, %{delete: 1}, %{insert: "!"}]
 
-  The `:attributes` key is omitted when there are none.
+  The `:attributes` key is omitted when there are none. See
+  [How to edit rich text](edit_rich_text.md) for recipes.
+
+      iex> doc = Lorax.Doc.new()
+      iex> {:ok, text} = Lorax.Doc.get_text(doc, "t")
+      iex> :ok = Lorax.Text.insert(text, 0, "Hello")
+      iex> Lorax.Text.to_string(text)
+      "Hello"
   """
 
   import Kernel, except: [length: 1, to_string: 1]
@@ -40,14 +46,20 @@ defmodule Lorax.Text do
 
   defstruct [:ref, :id]
 
+  @typedoc "A handle to a text container; `:id` is the container id."
   @type t :: %__MODULE__{ref: reference(), id: String.t()}
+  @typedoc "The coordinate system of a position: code points, UTF-8 bytes or UTF-16 units."
   @type unit :: :unicode | :utf8 | :utf16
+  @typedoc "Which side of its anchor a cursor sticks to."
   @type side :: :left | :middle | :right
+  @typedoc "How a mark grows when text is inserted at its boundaries."
   @type expand :: :after | :before | :both | :none
+  @typedoc "An item of a Quill-style delta."
   @type delta_op ::
           %{required(:insert) => String.t(), optional(:attributes) => map()}
           | %{required(:retain) => non_neg_integer(), optional(:attributes) => map()}
           | %{required(:delete) => non_neg_integer()}
+  @typedoc "Result of a function without a value."
   @type result :: :ok | {:error, Lorax.Error.t()}
 
   defimpl Inspect do

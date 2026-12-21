@@ -3,18 +3,22 @@ defmodule Lorax.Counter do
   A handle to a Loro counter container.
 
   Obtain one from a document (for example `Lorax.Doc.get_counter/2`) or from another container.
-  Concurrent increments from different peers are summed when documents are merged.
+  Concurrent increments from different peers are summed when documents are merged. The value
+  is a float, whatever the type of the amounts.
 
-      counter = Lorax.Doc.get_counter!(doc, "likes")
-      :ok = Lorax.Counter.increment(counter, 2)
-      :ok = Lorax.Counter.decrement(counter, 1)
-      1.0 = Lorax.Counter.value(counter)
+      iex> doc = Lorax.Doc.new()
+      iex> counter = Lorax.Doc.get_counter!(doc, "likes")
+      iex> :ok = Lorax.Counter.increment(counter, 2)
+      iex> :ok = Lorax.Counter.decrement(counter, 1)
+      iex> Lorax.Counter.value(counter)
+      1.0
   """
 
   alias Lorax.Native
 
   defstruct [:ref, :id]
 
+  @typedoc "A handle to a counter container; `:id` is the container id."
   @type t :: %__MODULE__{ref: reference(), id: String.t()}
 
   defimpl Inspect do

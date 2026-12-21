@@ -19,9 +19,13 @@ defmodule Lorax.MovableList do
 
   defstruct [:ref, :id]
 
+  @typedoc "A handle to a movable list container; `:id` is the container id."
   @type t :: %__MODULE__{ref: reference(), id: String.t()}
+  @typedoc "The kind of a container to create inside a list."
   @type container_kind :: :map | :list | :movable_list | :text | :tree | :counter
+  @typedoc "Which side of its anchor a cursor sticks to."
   @type side :: :left | :middle | :right
+  @typedoc "Result of a function that returns a value."
   @type result(value) :: {:ok, value} | {:error, Lorax.Error.t()}
 
   defimpl Inspect do

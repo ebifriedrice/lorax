@@ -18,15 +18,20 @@ defmodule Lorax.Tree do
 
   defstruct [:ref, :id]
 
+  @typedoc "A handle to a tree container; `:id` is the container id."
   @type t :: %__MODULE__{ref: reference(), id: String.t()}
+  @typedoc "A node id, `{peer_id, counter}`."
   @type tree_id :: {non_neg_integer(), integer()}
+  @typedoc "A parent: a node id, or `nil` for the root level."
   @type parent :: tree_id() | nil
+  @typedoc "A node with its parent, sibling index and fractional index."
   @type node_info :: %{
           id: tree_id(),
           parent: parent(),
           index: non_neg_integer(),
           fractional_index: String.t()
         }
+  @typedoc "Result of a function that returns a value."
   @type result(value) :: {:ok, value} | {:error, Lorax.Error.t()}
 
   defimpl Inspect do

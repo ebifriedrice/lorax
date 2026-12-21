@@ -10,7 +10,15 @@ defmodule Lorax.Map do
   struct (`Lorax.Map`, `Lorax.List`, ...) rather than a copy of its contents.
 
   The struct implements `Enumerable` (as `{key, value}` pairs, taken from a snapshot) and
-  the `Access` behaviour, so `map["key"]` and `Enum.map(map, ...)` work.
+  the `Access` behaviour, so `map["key"]` and `Enum.map(map, ...)` work. The mapping between
+  Loro and Elixir values is described in
+  [How values map between Loro and Elixir](values_between_loro_and_elixir.md).
+
+      iex> doc = Lorax.Doc.new()
+      iex> {:ok, map} = Lorax.Doc.get_map(doc, "m")
+      iex> :ok = Lorax.Map.put(map, "k", [1, "two", nil])
+      iex> map["k"]
+      [1, "two", nil]
   """
 
   @behaviour Access
@@ -19,8 +27,11 @@ defmodule Lorax.Map do
 
   defstruct [:ref, :id]
 
+  @typedoc "A handle to a map container; `:id` is the container id."
   @type t :: %__MODULE__{ref: reference(), id: String.t()}
+  @typedoc "The kind of a container to create inside a map or list."
   @type container_kind :: :map | :list | :movable_list | :text | :tree | :counter
+  @typedoc "Result of a function that returns a value."
   @type result(value) :: {:ok, value} | {:error, Lorax.Error.t()}
 
   defimpl Inspect do
