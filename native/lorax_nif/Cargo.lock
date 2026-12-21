@@ -530,6 +530,7 @@ dependencies = [
  "crossbeam-channel",
  "loro",
  "rustler",
+ "serde_json",
 ]
 
 [[package]]
