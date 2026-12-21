@@ -1,5 +1,6 @@
 //! Resource wrappers for every Loro handle.
 
+use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::Mutex;
 
 use loro::awareness::EphemeralStore;
@@ -38,3 +39,28 @@ impl Resource for UndoResource {}
 impl Resource for EphemeralResource {}
 #[rustler::resource_impl]
 impl Resource for SubscriptionResource {}
+
+// Loro handles contain interior mutability, which keeps the compiler from deriving the unwind
+// markers that rustler requires of NIF argument and return types. Panics are caught at the NIF
+// boundary and the handles stay usable afterwards, so the markers are asserted here.
+macro_rules! assert_unwind_safe {
+    ($($t:ty),* $(,)?) => {
+        $(
+            impl UnwindSafe for $t {}
+            impl RefUnwindSafe for $t {}
+        )*
+    };
+}
+
+assert_unwind_safe!(
+    DocResource,
+    MapResource,
+    ListResource,
+    MovableListResource,
+    TextResource,
+    TreeResource,
+    CounterResource,
+    UndoResource,
+    EphemeralResource,
+    SubscriptionResource,
+);
