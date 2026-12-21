@@ -39,13 +39,30 @@ defmodule Lorax.MixProject do
       source_ref: "v#{@version}",
       extras: [
         "README.md",
-        "guides/getting_started.md",
-        "guides/sync.md",
-        "guides/events.md",
-        "guides/zero_copy.md",
+        "guides/tutorials/first_collaborative_document.md",
+        "guides/tutorials/shared_document_across_processes.md",
+        "guides/howto/sync_two_peers.md",
+        "guides/howto/persist_and_restore.md",
+        "guides/howto/react_to_changes.md",
+        "guides/howto/edit_rich_text.md",
+        "guides/howto/undo_and_redo.md",
+        "guides/howto/share_presence.md",
+        "guides/howto/travel_in_time.md",
+        "guides/howto/keep_positions_stable.md",
+        "guides/howto/work_with_trees.md",
+        "guides/howto/ship_precompiled_nifs.md",
+        "guides/explanation/crdts_and_the_loro_model.md",
+        "guides/explanation/values_between_loro_and_elixir.md",
+        "guides/explanation/zero_copy_across_the_nif_boundary.md",
+        "guides/explanation/event_delivery_and_lifetime.md",
+        "guides/explanation/scheduling_and_concurrency.md",
         "CHANGELOG.md"
       ],
-      groups_for_extras: [Guides: ~r{guides/}],
+      groups_for_extras: [
+        Tutorials: ~r{guides/tutorials/},
+        "How-to guides": ~r{guides/howto/},
+        Explanation: ~r{guides/explanation/}
+      ],
       groups_for_modules: [
         Document: [Lorax, Lorax.Doc],
         Containers: [
