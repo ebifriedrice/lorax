@@ -333,8 +333,11 @@ defmodule Lorax.DocumentTest do
       append(doc, "t", "x")
 
       eventually(fn ->
-        Process.info(doc, :current_function) ==
-          {:current_function, {:gen_server, :loop_hibernate, 4}}
+        match?(
+          {:current_function, {m, f, _}}
+          when {m, f} in [{:erlang, :hibernate}, {:gen_server, :loop_hibernate}],
+          Process.info(doc, :current_function)
+        )
       end)
 
       assert text(doc, "t") == "x"

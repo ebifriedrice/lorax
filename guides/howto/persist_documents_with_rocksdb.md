@@ -18,7 +18,9 @@ Compiling RocksDB takes tens of minutes. By default Lorax's build asks the fork 
 prebuilt NIF, a download of a few seconds for Linux and macOS on x86_64 and aarch64 and OTP 26
 to 29, checked against a checksum. Set `ERLANG_ROCKSDB_PREBUILT=0` in the environment to build
 from source instead, which needs `cmake` and a C++20 compiler. On a platform without a
-prebuilt asset the download fails and you must do that.
+prebuilt asset the download fails and you must do that. The prebuilt library is chosen for the
+OTP major that compiles it, so after switching to another major run
+`mix deps.clean rocksdb --build` before compiling again.
 
 ## Use it as the storage
 
