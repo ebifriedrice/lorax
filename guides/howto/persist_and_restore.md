@@ -15,6 +15,14 @@ for word <- ["one ", "two ", "three"] do
 end
 ```
 
+> #### Spilling to disk is not persistence {: .warning}
+>
+> A document that spills to disk, see
+> [How to bound memory and spill to disk](bound_memory_and_spill_to_disk.md), keeps scratch
+> files that disappear with the document and cannot be reopened. They do not survive a restart
+> and are not a backup. Everything on this page still applies: export snapshots or updates and
+> store them yourself.
+
 ## Save and load a snapshot
 
 A snapshot holds the state and the whole history:
