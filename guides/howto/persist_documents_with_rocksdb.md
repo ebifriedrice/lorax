@@ -11,14 +11,14 @@ already depends on it, so a project that depends on Lorax needs nothing more. A 
 uses the adapter and wants to pin the fork itself declares:
 
 ```elixir
-{:rocksdb, git: "https://github.com/Enma-Studios/erlang-rocksdb.git", tag: "v3.2.0"}
+{:rocksdb, git: "https://github.com/Enma-Studios/erlang-rocksdb.git", tag: "v3.2.1"}
 ```
 
-Compiling RocksDB takes tens of minutes. By default Lorax's build asks the fork for its
-prebuilt NIF, a download of a few seconds for Linux and macOS on x86_64 and aarch64 and OTP 26
-to 29, checked against a checksum. Set `ERLANG_ROCKSDB_PREBUILT=0` in the environment to build
-from source instead, which needs `cmake` and a C++20 compiler. On a platform without a
-prebuilt asset the download fails and you must do that. The prebuilt library is chosen for the
+Compiling RocksDB takes tens of minutes, so the fork downloads its prebuilt NIF by default, a
+few seconds for Linux and macOS on x86_64 and aarch64 and OTP 26 to 29, checked against a
+checksum, and falls back to a source build, which needs `cmake` and a C++20 compiler, when no
+prebuilt asset fits. Set `ERLANG_ROCKSDB_PREBUILT=0` in the environment to force the source
+build, or `=1` to fail instead of falling back. The prebuilt library is chosen for the
 OTP major that compiles it, so after switching to another major run
 `mix deps.clean rocksdb --build` before compiling again.
 

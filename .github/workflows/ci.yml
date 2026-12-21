@@ -7,7 +7,6 @@ on:
 
 env:
   MIX_ENV: test
-  ERLANG_ROCKSDB_PREBUILT: "1"
 
 jobs:
   test:

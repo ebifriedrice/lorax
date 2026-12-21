@@ -42,7 +42,8 @@ Initial release, tracking Loro 1.21.2.
 - `Lorax.Storage`, a behaviour for persistence with sequence-numbered, atomic compaction, and
   three adapters: `Lorax.Storage.Memory` (the default), `Lorax.Storage.File` (snapshot files and
   checksummed update logs) and `Lorax.Storage.RocksDB`, which depends on the Enma-Studios fork of
-  erlang-rocksdb straight from git and downloads its prebuilt NIF by default.
+  erlang-rocksdb (tag v3.2.1) straight from git; the fork downloads its prebuilt NIF by default and
+  falls back to a source build.
 - New `Lorax.Config` sections `:instance`, `:document` and `:presence`, and telemetry spans for
   `[:lorax, :document, :load | :edit | :compact | :apply_update]` with the events
   `[:lorax, :storage, :append]` and `[:lorax, :sync, :update_received]`.

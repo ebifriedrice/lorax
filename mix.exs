@@ -4,10 +4,6 @@ defmodule Lorax.MixProject do
   @version "0.1.0"
   @source_url "https://github.com/ebifriedrice/lorax"
 
-  # erlang-rocksdb compiles RocksDB from source unless told to fetch the release-built NIF,
-  # which takes tens of minutes. Default to the prebuilt one; set the variable to 0 to build.
-  System.get_env("ERLANG_ROCKSDB_PREBUILT") || System.put_env("ERLANG_ROCKSDB_PREBUILT", "1")
-
   def project do
     [
       app: :lorax,
@@ -37,7 +33,7 @@ defmodule Lorax.MixProject do
       {:rustler_precompiled, "~> 0.10.1"},
       {:nimble_options, "~> 1.1"},
       {:telemetry, "~> 1.2"},
-      {:rocksdb, git: "https://github.com/Enma-Studios/erlang-rocksdb.git", tag: "v3.2.0"},
+      {:rocksdb, git: "https://github.com/Enma-Studios/erlang-rocksdb.git", tag: "v3.2.1"},
       {:ex_doc, "~> 0.40", only: :dev, runtime: false},
       {:benchee, "~> 1.5", only: :dev, runtime: false},
       {:stream_data, "~> 1.4", only: :test}
