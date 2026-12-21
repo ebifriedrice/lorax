@@ -13,6 +13,7 @@ use crate::atoms;
 use crate::binary::{str_to_term, to_term_bytes};
 use crate::error::{LoraxError, LoraxResult};
 use crate::resources::DocResource;
+use crate::sched::io_if_spilling;
 use crate::value::{
     container_to_term, encode_value, encode_value_or_container, frontiers_to_term,
     term_to_frontiers, term_to_vv, vv_to_term,
@@ -53,13 +54,13 @@ fn doc_new(peer_id: Option<u64>) -> LoraxResult<Doc> {
     if let Some(peer) = peer_id {
         doc.set_peer_id(peer)?;
     }
-    Ok(ResourceArc::new(DocResource(doc)))
+    Ok(ResourceArc::new(DocResource::new(doc)))
 }
 
 #[rustler::nif(schedule = "DirtyCpu")]
 fn doc_from_snapshot(bytes: Binary) -> LoraxResult<Doc> {
     let doc = LoroDoc::from_snapshot(bytes.as_slice())?;
-    Ok(ResourceArc::new(DocResource(doc)))
+    Ok(ResourceArc::new(DocResource::new(doc)))
 }
 
 #[rustler::nif(schedule = "DirtyCpu")]
@@ -69,12 +70,14 @@ fn doc_import<'a>(
     bytes: Binary,
     origin: Option<&str>,
 ) -> LoraxResult<Term<'a>> {
+    io_if_spilling!(env, "doc_import", doc, bytes, origin);
     let status = doc.0.import_with(bytes.as_slice(), origin.unwrap_or(""))?;
     Ok(import_status_to_term(env, &status))
 }
 
 #[rustler::nif(schedule = "DirtyCpu")]
 fn doc_import_batch<'a>(env: Env<'a>, doc: Doc, blobs: Vec<Binary>) -> LoraxResult<Term<'a>> {
+    io_if_spilling!(env, "doc_import_batch", doc, blobs);
     // LoroDoc::import_batch takes owned buffers, so this path copies once.
     let owned: Vec<Vec<u8>> = blobs.iter().map(|b| b.as_slice().to_vec()).collect();
     let status = doc.0.import_batch(&owned)?;
@@ -131,6 +134,7 @@ fn term_to_export_mode(term: Term) -> LoraxResult<ExportMode<'static>> {
 
 #[rustler::nif(schedule = "DirtyCpu")]
 fn doc_export<'a>(env: Env<'a>, doc: Doc, mode: Term<'a>) -> LoraxResult<Term<'a>> {
+    io_if_spilling!(env, "doc_export", doc, mode);
     let mode = term_to_export_mode(mode)?;
     let bytes = doc.0.export(mode)?;
     Ok(to_term_bytes(env, bytes))
@@ -138,11 +142,13 @@ fn doc_export<'a>(env: Env<'a>, doc: Doc, mode: Term<'a>) -> LoraxResult<Term<'a
 
 #[rustler::nif]
 fn doc_commit(
+    env: Env,
     doc: Doc,
     message: Option<&str>,
     origin: Option<&str>,
     timestamp: Option<i64>,
 ) -> Atom {
+    io_if_spilling!(env, "doc_commit", doc, message, origin, timestamp);
     let mut options = loro::CommitOptions::new();
     if let Some(message) = message {
         options = options.commit_msg(message);
@@ -246,6 +252,7 @@ fn doc_get_value<'a>(env: Env<'a>, doc: Doc) -> Term<'a> {
 
 #[rustler::nif(schedule = "DirtyCpu")]
 fn doc_get_deep_value<'a>(env: Env<'a>, doc: Doc) -> Term<'a> {
+    io_if_spilling!(env, "doc_get_deep_value", doc);
     encode_value(env, &doc.0.get_deep_value())
 }
 
@@ -294,19 +301,22 @@ fn parse_container_id(id: &str) -> LoraxResult<loro::ContainerID> {
 }
 
 #[rustler::nif(schedule = "DirtyCpu")]
-fn doc_checkout(doc: Doc, frontiers: Term) -> LoraxResult<Atom> {
+fn doc_checkout(env: Env, doc: Doc, frontiers: Term) -> LoraxResult<Atom> {
+    io_if_spilling!(env, "doc_checkout", doc, frontiers);
     doc.0.checkout(&term_to_frontiers(frontiers)?)?;
     Ok(atoms::ok())
 }
 
 #[rustler::nif]
-fn doc_checkout_to_latest(doc: Doc) -> LoraxResult<Atom> {
+fn doc_checkout_to_latest(env: Env, doc: Doc) -> LoraxResult<Atom> {
+    io_if_spilling!(env, "doc_checkout_to_latest", doc);
     doc.0.try_checkout_to_latest()?;
     Ok(atoms::ok())
 }
 
 #[rustler::nif]
-fn doc_attach(doc: Doc) -> LoraxResult<Atom> {
+fn doc_attach(env: Env, doc: Doc) -> LoraxResult<Atom> {
+    io_if_spilling!(env, "doc_attach", doc);
     doc.0.try_attach()?;
     Ok(atoms::ok())
 }
@@ -323,18 +333,21 @@ fn doc_is_detached(doc: Doc) -> bool {
 }
 
 #[rustler::nif(schedule = "DirtyCpu")]
-fn doc_fork(doc: Doc) -> Doc {
-    ResourceArc::new(DocResource(doc.0.fork()))
+fn doc_fork(env: Env, doc: Doc) -> Doc {
+    io_if_spilling!(env, "doc_fork", doc);
+    ResourceArc::new(DocResource::new(doc.0.fork()))
 }
 
 #[rustler::nif(schedule = "DirtyCpu")]
-fn doc_fork_at(doc: Doc, frontiers: Term) -> LoraxResult<Doc> {
+fn doc_fork_at(env: Env, doc: Doc, frontiers: Term) -> LoraxResult<Doc> {
+    io_if_spilling!(env, "doc_fork_at", doc, frontiers);
     let forked = doc.0.fork_at(&term_to_frontiers(frontiers)?)?;
-    Ok(ResourceArc::new(DocResource(forked)))
+    Ok(ResourceArc::new(DocResource::new(forked)))
 }
 
 #[rustler::nif(schedule = "DirtyCpu")]
-fn doc_revert_to(doc: Doc, frontiers: Term) -> LoraxResult<Atom> {
+fn doc_revert_to(env: Env, doc: Doc, frontiers: Term) -> LoraxResult<Atom> {
+    io_if_spilling!(env, "doc_revert_to", doc, frontiers);
     doc.0.revert_to(&term_to_frontiers(frontiers)?)?;
     Ok(atoms::ok())
 }
@@ -380,6 +393,7 @@ fn term_to_batch(term: Term) -> LoraxResult<DiffBatch> {
 
 #[rustler::nif(schedule = "DirtyCpu")]
 fn doc_diff<'a>(env: Env<'a>, doc: Doc, from: Term<'a>, to: Term<'a>) -> LoraxResult<Term<'a>> {
+    io_if_spilling!(env, "doc_diff", doc, from, to);
     let batch = doc
         .0
         .diff(&term_to_frontiers(from)?, &term_to_frontiers(to)?)?;
@@ -387,7 +401,8 @@ fn doc_diff<'a>(env: Env<'a>, doc: Doc, from: Term<'a>, to: Term<'a>) -> LoraxRe
 }
 
 #[rustler::nif(schedule = "DirtyCpu")]
-fn doc_apply_diff(doc: Doc, batch: Term) -> LoraxResult<Atom> {
+fn doc_apply_diff(env: Env, doc: Doc, batch: Term) -> LoraxResult<Atom> {
+    io_if_spilling!(env, "doc_apply_diff", doc, batch);
     doc.0.apply_diff(term_to_batch(batch)?)?;
     Ok(atoms::ok())
 }
@@ -440,6 +455,7 @@ fn doc_get_by_str_path<'a>(env: Env<'a>, doc: Doc, path: &str) -> Term<'a> {
 
 #[rustler::nif(schedule = "DirtyCpu")]
 fn doc_jsonpath<'a>(env: Env<'a>, doc: Doc, path: &str) -> LoraxResult<Term<'a>> {
+    io_if_spilling!(env, "doc_jsonpath", doc, path);
     let found = doc
         .0
         .jsonpath(path)
@@ -453,6 +469,7 @@ fn doc_jsonpath<'a>(env: Env<'a>, doc: Doc, path: &str) -> LoraxResult<Term<'a>>
 
 #[rustler::nif]
 fn doc_get_change<'a>(env: Env<'a>, doc: Doc, id: Term<'a>) -> LoraxResult<Term<'a>> {
+    io_if_spilling!(env, "doc_get_change", doc, id);
     let id = term_to_id(id)?;
     Ok(match doc.0.get_change(id) {
         Some(meta) => {
@@ -532,6 +549,7 @@ fn doc_export_json_updates<'a>(
     start: Term<'a>,
     end: Term<'a>,
 ) -> LoraxResult<Term<'a>> {
+    io_if_spilling!(env, "doc_export_json_updates", doc, start, end);
     let schema = doc
         .0
         .export_json_updates(&term_to_vv(start)?, &term_to_vv(end)?)?;
@@ -542,6 +560,7 @@ fn doc_export_json_updates<'a>(
 
 #[rustler::nif(schedule = "DirtyCpu")]
 fn doc_import_json_updates<'a>(env: Env<'a>, doc: Doc, json: &str) -> LoraxResult<Term<'a>> {
+    io_if_spilling!(env, "doc_import_json_updates", doc, json);
     let status = doc.0.import_json_updates(json)?;
     Ok(import_status_to_term(env, &status))
 }
@@ -576,7 +595,8 @@ fn doc_cmp_with_frontiers(doc: Doc, frontiers: Term) -> LoraxResult<Atom> {
 }
 
 #[rustler::nif(schedule = "DirtyCpu")]
-fn doc_compact_change_store(doc: Doc) -> Atom {
+fn doc_compact_change_store(env: Env, doc: Doc) -> Atom {
+    io_if_spilling!(env, "doc_compact_change_store", doc);
     doc.0.compact_change_store();
     atoms::ok()
 }

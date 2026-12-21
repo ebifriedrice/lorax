@@ -13,6 +13,7 @@ mod list;
 mod map;
 mod movable_list;
 mod resources;
+mod sched;
 mod text;
 mod tree;
 mod undo;
