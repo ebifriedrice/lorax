@@ -1,252 +1,176 @@
 # A shared document across processes
 
-In this tutorial you will build a small `GenServer` that owns one peer of a shared document.
-Two of them will relay their edits to each other as messages, and a third process, your
-shell, will watch the changes arrive. It builds on
+In this tutorial you will run documents as supervised processes, edit them, watch the changes
+arrive as messages, and make two independent copies converge. The copies live in two Lorax
+instances inside one shell; on two nodes the steps are the same. It builds on
 [Your first collaborative document](first_collaborative_document.md), so do that one first.
 
-Open `iex -S mix` in your project and paste each block as you reach it. Steps 1 to 3 each
-show the complete `Peer` module, growing by a little each time; pasting a new version
-replaces the previous one.
+Open `iex -S mix` in your project and paste each block as you reach it. If you want to see how
+the pieces underneath work, the low-level handles are described in `Lorax.Doc` and
+[How to sync two peers](../howto/sync_two_peers.md); this tutorial uses the process layer that
+is built on them.
 
-## Step 1: a process that owns a document
+## Step 1: start an instance
 
-The peer creates a document with the given peer id, and hands out its text container on
-request:
+An instance is a supervisor that runs your documents. In an application it goes in the
+supervision tree, as shown in
+[How to run Lorax in your supervision tree](../howto/run_lorax_in_your_supervision_tree.md).
+In the shell, start one by hand. Giving it a `:scope` lets us connect a second instance to it
+in a moment:
 
 ```elixir
-defmodule Peer do
-  use GenServer
-
-  def start_link(name, peer_id, observer) do
-    GenServer.start_link(__MODULE__, {name, peer_id, observer})
-  end
-
-  def insert(peer, pos, string), do: GenServer.call(peer, {:insert, pos, string})
-  def text(peer), do: GenServer.call(peer, :text)
-
-  @impl true
-  def init({name, peer_id, observer}) do
-    doc = Lorax.new_doc(peer_id: peer_id)
-    {:ok, text} = Lorax.Doc.get_text(doc, "body")
-    {:ok, %{name: name, doc: doc, text: text, observer: observer, links: []}}
-  end
-
-  @impl true
-  def handle_call({:insert, pos, string}, _from, state) do
-    :ok = Lorax.Text.insert(state.text, pos, string)
-    :ok = Lorax.Doc.commit(state.doc)
-    {:reply, :ok, state}
-  end
-
-  def handle_call(:text, _from, state) do
-    {:reply, Lorax.Text.to_string(state.text), state}
-  end
-end
+{:ok, _} = Lorax.start_link(name: Alpha, scope: :tutorial)
 ```
 
-Try it out:
+Nothing else is configured. Documents are kept in memory until you choose a storage.
+
+## Step 2: open a document and edit it
+
+`Lorax.open/3` starts the process of a document, or finds it if it is already running, and
+returns its pid:
 
 ```elixir
-{:ok, solo} = Peer.start_link(:solo, 9, self())
-:ok = Peer.insert(solo, 0, "Hi")
-Peer.text(solo)
-#=> "Hi"
+{:ok, ann} = Lorax.open(Alpha, "story")
 ```
 
-## Step 2: relay local updates
-
-Make the peer subscribe to its own document's local updates. The subscription belongs to
-the peer process, so it is released automatically when the peer stops. Each time the peer
-commits, Lorax sends it a `{:lorax_local_update, id, binary}` message; the peer forwards the
-binary to the peers it is linked to, and imports binaries it receives from others. This version
-adds `connect/2`, the subscription in `init/1` and two `handle_info/2` clauses:
+Edits are functions that run inside the document process. The function receives the
+`Lorax.Doc`, and when it returns the changes are committed:
 
 ```elixir
-defmodule Peer do
-  use GenServer
+Lorax.Document.edit(ann, fn doc ->
+  {:ok, text} = Lorax.Doc.get_text(doc, "body")
+  :ok = Lorax.Text.insert(text, 0, "Hello from Ann.")
+end)
+#=> :ok
 
-  def start_link(name, peer_id, observer) do
-    GenServer.start_link(__MODULE__, {name, peer_id, observer})
-  end
-
-  def insert(peer, pos, string), do: GenServer.call(peer, {:insert, pos, string})
-  def text(peer), do: GenServer.call(peer, :text)
-  def connect(peer, other), do: GenServer.call(peer, {:connect, other})
-
-  @impl true
-  def init({name, peer_id, observer}) do
-    doc = Lorax.new_doc(peer_id: peer_id)
-    {:ok, text} = Lorax.Doc.get_text(doc, "body")
-    {:ok, _sub} = Lorax.Events.subscribe_local_update(doc)
-    {:ok, %{name: name, doc: doc, text: text, observer: observer, links: []}}
-  end
-
-  @impl true
-  def handle_call({:insert, pos, string}, _from, state) do
-    :ok = Lorax.Text.insert(state.text, pos, string)
-    :ok = Lorax.Doc.commit(state.doc)
-    {:reply, :ok, state}
-  end
-
-  def handle_call(:text, _from, state) do
-    {:reply, Lorax.Text.to_string(state.text), state}
-  end
-
-  def handle_call({:connect, other}, _from, state) do
-    {:reply, :ok, %{state | links: [other | state.links]}}
-  end
-
-  @impl true
-  def handle_info({:lorax_local_update, _id, update}, state) do
-    for link <- state.links, do: send(link, {:remote_update, update})
-    {:noreply, state}
-  end
-
-  def handle_info({:remote_update, update}, state) do
-    {:ok, _status} = Lorax.Doc.import(state.doc, update)
-    {:noreply, state}
-  end
-end
+Lorax.Document.value(ann)
+#=> %{"body" => "Hello from Ann."}
 ```
 
-Local updates are only produced by local commits, so an imported update is not sent back to
-where it came from.
+`edit/3` returns whatever your function returns, so it can hand back a value computed from
+the document.
 
-## Step 3: observe the changes
+## Step 3: watch the changes
 
-Subscribe to every change of the document too, and tell the observer about each one. Event
-messages are `{:lorax_event, id, %Lorax.Event{}}`, where `by` says whether the change came
-from a local commit or from an import. The new line in `init/1` and the new
-`handle_info/2` clause are at the end of this version:
+Subscribe the shell to the document. From now on it receives a
+`{:lorax, doc_id, %Lorax.Event{}}` message for every change:
 
 ```elixir
-defmodule Peer do
-  use GenServer
+:ok = Lorax.Document.subscribe(ann)
 
-  def start_link(name, peer_id, observer) do
-    GenServer.start_link(__MODULE__, {name, peer_id, observer})
-  end
-
-  def insert(peer, pos, string), do: GenServer.call(peer, {:insert, pos, string})
-  def text(peer), do: GenServer.call(peer, :text)
-  def connect(peer, other), do: GenServer.call(peer, {:connect, other})
-
-  @impl true
-  def init({name, peer_id, observer}) do
-    doc = Lorax.new_doc(peer_id: peer_id)
-    {:ok, text} = Lorax.Doc.get_text(doc, "body")
-    {:ok, _sub} = Lorax.Events.subscribe_local_update(doc)
-    {:ok, _sub} = Lorax.Events.subscribe(doc)
-    {:ok, %{name: name, doc: doc, text: text, observer: observer, links: []}}
-  end
-
-  @impl true
-  def handle_call({:insert, pos, string}, _from, state) do
-    :ok = Lorax.Text.insert(state.text, pos, string)
-    :ok = Lorax.Doc.commit(state.doc)
-    {:reply, :ok, state}
-  end
-
-  def handle_call(:text, _from, state) do
-    {:reply, Lorax.Text.to_string(state.text), state}
-  end
-
-  def handle_call({:connect, other}, _from, state) do
-    {:reply, :ok, %{state | links: [other | state.links]}}
-  end
-
-  @impl true
-  def handle_info({:lorax_local_update, _id, update}, state) do
-    for link <- state.links, do: send(link, {:remote_update, update})
-    {:noreply, state}
-  end
-
-  def handle_info({:remote_update, update}, state) do
-    {:ok, _status} = Lorax.Doc.import(state.doc, update)
-    {:noreply, state}
-  end
-
-  def handle_info({:lorax_event, _id, %Lorax.Event{by: by}}, state) do
-    send(state.observer, {:changed, state.name, by})
-    {:noreply, state}
-  end
-end
-```
-
-## Step 4: start two peers and link them
-
-Start two peers that report to the current process, and link them in both directions:
-
-```elixir
-{:ok, ann} = Peer.start_link(:ann, 1, self())
-{:ok, ben} = Peer.start_link(:ben, 2, self())
-:ok = Peer.connect(ann, ben)
-:ok = Peer.connect(ben, ann)
-```
-
-## Step 5: edit and watch
-
-Ann types a sentence. The observer sees her own change first, then Ben's copy being updated
-by an import:
-
-```elixir
-:ok = Peer.insert(ann, 0, "Hello from Ann.")
+Lorax.Document.edit(ann, fn doc ->
+  {:ok, text} = Lorax.Doc.get_text(doc, "body")
+  :ok = Lorax.Text.insert(text, 15, " Welcome.")
+end)
 
 receive do
-  {:changed, :ann, by} -> by
+  {:lorax, "story", %Lorax.Event{by: by}} -> by
 after
   1000 -> :timeout
 end
 #=> :local
+```
+
+Events are delivered asynchronously, shortly after the edit returns, so the shell waits for
+them with `receive` instead of assuming they are already in its mailbox.
+
+## Step 4: close the document and open it again
+
+Closing a document writes a snapshot to its storage and stops the process. Opening it again
+loads it back:
+
+```elixir
+:ok = Lorax.close(Alpha, "story")
+Lorax.whereis(Alpha, "story")
+#=> nil
+
+{:ok, ann} = Lorax.open(Alpha, "story")
+Lorax.Document.value(ann)
+#=> %{"body" => "Hello from Ann. Welcome."}
+```
+
+The new process is a new document server, so the shell subscribes to it again:
+
+```elixir
+:ok = Lorax.Document.subscribe(ann)
+```
+
+The default storage lives in memory, so this survives closing but not stopping the instance.
+[How to persist documents with RocksDB](../howto/persist_documents_with_rocksdb.md) shows how to
+make it survive everything.
+
+## Step 5: add a second copy
+
+Start another instance that shares the scope of the first. Instances that share a scope find
+each other's copies of a document by its id:
+
+```elixir
+{:ok, _} = Lorax.start_link(name: Beta, scope: :tutorial)
+{:ok, ben} = Lorax.open(Beta, "story")
+```
+
+Ben's copy has just been created empty, and it asked the other copies of "story" for what it
+lacked. Subscribe to it and the shell sees the catch-up arrive as an import:
+
+```elixir
+:ok = Lorax.Document.subscribe(ben)
 
 receive do
-  {:changed, :ben, by} -> by
+  {:lorax, "story", %Lorax.Event{by: by}} -> by
 after
   1000 -> :timeout
 end
 #=> :import
 
-Peer.text(ben)
-#=> "Hello from Ann."
-```
+Lorax.Document.value(ben)
+#=> %{"body" => "Hello from Ann. Welcome."}
 
-Notice the `receive`: events are delivered asynchronously, shortly after the commit returns,
-so you wait for them instead of assuming they are already in the mailbox.
+:ok = Lorax.Document.unsubscribe(ben)
+```
 
 ## Step 6: edit from the other side
 
-Now Ben appends to the text, and Ann receives it:
+Ben appends a sentence. Ann's copy receives it, announces it to her subscriber as an import,
+and persists it:
 
 ```elixir
-:ok = Peer.insert(ben, 15, " Hi, Ben here.")
+Lorax.Document.edit(ben, fn doc ->
+  {:ok, text} = Lorax.Doc.get_text(doc, "body")
+  :ok = Lorax.Text.insert(text, Lorax.Text.length(text), " Hi, Ben here.")
+end)
 
 receive do
-  {:changed, :ann, :import} -> :ann_updated
+  {:lorax, "story", %Lorax.Event{by: by}} -> by
 after
   1000 -> :timeout
 end
-#=> :ann_updated
+#=> :import
 
-Peer.text(ann)
-#=> "Hello from Ann. Hi, Ben here."
-Peer.text(ben)
-#=> "Hello from Ann. Hi, Ben here."
+Lorax.Document.value(ann)
+#=> %{"body" => "Hello from Ann. Welcome. Hi, Ben here."}
 ```
 
-## Step 7: stop a peer
+Both copies hold the same document now, and each wrote what it received to its own storage.
 
-Stop Ann. Her subscriptions end with her process, with nothing for you to clean up, and Ben
-keeps working:
+## Step 7: stop an instance
+
+Stop Beta. Ann keeps working:
 
 ```elixir
-GenServer.stop(ann)
-:ok = Peer.insert(ben, 0, ">> ")
-Peer.text(ben)
-#=> ">> Hello from Ann. Hi, Ben here."
+Supervisor.stop(Beta)
+
+Lorax.Document.edit(ann, fn doc ->
+  {:ok, text} = Lorax.Doc.get_text(doc, "body")
+  :ok = Lorax.Text.insert(text, 0, ">> ")
+end)
+
+Lorax.Document.value(ann)
+#=> %{"body" => ">> Hello from Ann. Welcome. Hi, Ben here."}
 ```
 
-You now have two processes that each own a replica, stream their edits to each other as
-plain messages and learn about every change through events. Swapping the `send/2` in
-`handle_info({:lorax_local_update, ...})` for a socket, a Phoenix channel or a distributed
-Erlang message is all it takes to put the peers on different machines.
+You now have documents that are processes: they load themselves, persist every change, tell
+subscribers what happened and converge with their copies. To put the copies on different
+machines, connect the nodes with Erlang distribution and start the instances with the same
+`:scope`; see [How to sync documents across a cluster](../howto/sync_documents_across_a_cluster.md).
+The design behind it is explained in
+[Processes, storage and sync](../explanation/processes_storage_and_sync.md).
