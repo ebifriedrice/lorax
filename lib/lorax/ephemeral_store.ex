@@ -27,6 +27,13 @@ defmodule Lorax.EphemeralStore do
     def inspect(_store, _opts), do: "#Lorax.EphemeralStore<>"
   end
 
+  @doc """
+  Creates a store whose entries expire after the configured `:ephemeral_timeout` (30 seconds
+  unless set in `Lorax.Config`).
+  """
+  @spec new() :: t()
+  def new, do: new(Lorax.Config.get(:ephemeral_timeout))
+
   @doc "Creates a store whose entries expire after `timeout_ms` milliseconds without updates."
   @spec new(non_neg_integer()) :: t()
   def new(timeout_ms) when is_integer(timeout_ms) and timeout_ms >= 0 do
