@@ -5,4 +5,11 @@ defmodule Lorax.DoctestTest do
   doctest Lorax.Doc
   doctest Lorax.Error
   doctest Lorax.Events
+  doctest Lorax.VersionVector
+  doctest Lorax.Frontiers
+  doctest Lorax.Counter
+  doctest Lorax.Map
+  doctest Lorax.Text
+  doctest Lorax.UndoManager
+  doctest Lorax.EphemeralStore
 end
