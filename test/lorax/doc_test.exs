@@ -98,7 +98,12 @@ defmodule Lorax.DocTest do
   test "other export modes produce importable data" do
     doc = Doc.new(peer_id: 1)
     map = root(doc)
-    for i <- 1..5, do: Lorax.Map.put(map, "k#{i}", i) && Doc.commit(doc)
+
+    for i <- 1..5 do
+      :ok = Lorax.Map.put(map, "k#{i}", i)
+      :ok = Doc.commit(doc)
+    end
+
     frontiers = Doc.oplog_frontiers(doc)
 
     for mode <- [
