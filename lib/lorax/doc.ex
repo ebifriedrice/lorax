@@ -27,6 +27,32 @@ defmodule Lorax.Doc do
           | {:snapshot_at, frontiers()}
           | {:updates_in_range, [span()]}
   @type import_status :: %{success: [span()], pending: [span()] | nil}
+  @type container :: Lorax.Map.t() | Lorax.List.t() | Lorax.MovableList.t() | Lorax.Text.t()
+  @type container_any :: container() | Lorax.Tree.t() | Lorax.Counter.t()
+  @type path_element :: String.t() | non_neg_integer() | {peer_id(), integer()}
+  @typedoc """
+  The difference between two versions: one entry per changed container, in the order Loro
+  produced them. The `diff` payload depends on the container kind:
+
+    * `{:text, [%{insert: s, attributes: map} | %{retain: n, attributes: map} | %{delete: n}]}`
+    * `{:list, [%{insert: [value], move: boolean} | %{retain: n} | %{delete: n}]}`
+    * `{:map, %{key => value | :deleted}}`
+    * `{:tree, [%{target: id, action: :create | :move | :delete, ...}]}`
+    * `{:counter, float}`
+    * `:unknown`
+
+  Containers inside values are `Lorax.*` structs, which keep the diff applicable to any
+  document.
+  """
+  @type diff :: [%{container: String.t(), diff: term()}]
+  @type change :: %{
+          id: {peer_id(), integer()},
+          lamport: non_neg_integer(),
+          timestamp: integer(),
+          message: String.t() | nil,
+          deps: frontiers(),
+          len: non_neg_integer()
+        }
 
   defimpl Inspect do
     def inspect(%{ref: ref}, _opts), do: "#Lorax.Doc<peer: #{Lorax.Native.doc_peer_id(ref)}>"
@@ -186,6 +212,289 @@ defmodule Lorax.Doc do
   @spec get_deep_value(t()) :: term()
   def get_deep_value(%__MODULE__{ref: ref}), do: Native.doc_get_deep_value(ref)
 
+  # -- Time travel, forking and diffs ----------------------------------------------------------
+
+  @doc """
+  Checks the document out to the version named by `frontiers`, detaching it: the state shows
+  that version and edits are refused until `checkout_to_latest/1` or `attach/1`.
+  """
+  @spec checkout(t(), frontiers()) :: :ok | {:error, Lorax.Error.t()}
+  def checkout(%__MODULE__{ref: ref}, frontiers) when is_list(frontiers),
+    do: unit(Native.doc_checkout(ref, frontiers))
+
+  @doc "Like `checkout/2`, raising on failure."
+  @spec checkout!(t(), frontiers()) :: :ok
+  def checkout!(doc, frontiers), do: bang(checkout(doc, frontiers))
+
+  @doc "Checks the document out to the latest version and re-attaches it."
+  @spec checkout_to_latest(t()) :: :ok | {:error, Lorax.Error.t()}
+  def checkout_to_latest(%__MODULE__{ref: ref}), do: unit(Native.doc_checkout_to_latest(ref))
+
+  @doc "Like `checkout_to_latest/1`, raising on failure."
+  @spec checkout_to_latest!(t()) :: :ok
+  def checkout_to_latest!(doc), do: bang(checkout_to_latest(doc))
+
+  @doc "Makes the document follow the latest version again (same as `checkout_to_latest/1`)."
+  @spec attach(t()) :: :ok | {:error, Lorax.Error.t()}
+  def attach(%__MODULE__{ref: ref}), do: unit(Native.doc_attach(ref))
+
+  @doc "Like `attach/1`, raising on failure."
+  @spec attach!(t()) :: :ok
+  def attach!(doc), do: bang(attach(doc))
+
+  @doc "Detaches the document from the latest version without changing the visible state."
+  @spec detach(t()) :: :ok
+  def detach(%__MODULE__{ref: ref}), do: Native.doc_detach(ref)
+
+  @doc "Returns true when the document is detached (checked out to an old version)."
+  @spec detached?(t()) :: boolean()
+  def detached?(%__MODULE__{ref: ref}), do: Native.doc_is_detached(ref)
+
+  @doc "Creates an independent copy of the document, with a fresh peer id."
+  @spec fork(t()) :: t()
+  def fork(%__MODULE__{ref: ref}), do: %__MODULE__{ref: Native.doc_fork(ref)}
+
+  @doc "Creates an independent copy of the document as it was at `frontiers`."
+  @spec fork_at(t(), frontiers()) :: {:ok, t()} | {:error, Lorax.Error.t()}
+  def fork_at(%__MODULE__{ref: ref}, frontiers) when is_list(frontiers) do
+    with {:ok, forked} <- Native.doc_fork_at(ref, frontiers), do: {:ok, %__MODULE__{ref: forked}}
+  end
+
+  @doc "Like `fork_at/2`, raising on failure."
+  @spec fork_at!(t(), frontiers()) :: t()
+  def fork_at!(doc, frontiers), do: bang(fork_at(doc, frontiers))
+
+  @doc """
+  Computes what changed between the versions `from` and `to` (both frontiers).
+
+  See the `t:diff/0` type for the shape. Apply it to another document with `apply_diff/2`.
+  """
+  @spec diff(t(), frontiers(), frontiers()) :: {:ok, diff()} | {:error, Lorax.Error.t()}
+  def diff(%__MODULE__{ref: ref}, from, to) when is_list(from) and is_list(to),
+    do: Native.doc_diff(ref, from, to)
+
+  @doc "Like `diff/3`, raising on failure."
+  @spec diff!(t(), frontiers(), frontiers()) :: diff()
+  def diff!(doc, from, to), do: bang(diff(doc, from, to))
+
+  @doc "Applies a diff produced by `diff/3` as new local operations."
+  @spec apply_diff(t(), diff()) :: :ok | {:error, Lorax.Error.t()}
+  def apply_diff(%__MODULE__{ref: ref}, diff) when is_list(diff),
+    do: unit(Native.doc_apply_diff(ref, diff))
+
+  @doc "Like `apply_diff/2`, raising on failure."
+  @spec apply_diff!(t(), diff()) :: :ok
+  def apply_diff!(doc, diff), do: bang(apply_diff(doc, diff))
+
+  @doc """
+  Reverts the document to `frontiers` by generating new operations that undo everything
+  since; history is preserved.
+  """
+  @spec revert_to(t(), frontiers()) :: :ok | {:error, Lorax.Error.t()}
+  def revert_to(%__MODULE__{ref: ref}, frontiers) when is_list(frontiers),
+    do: unit(Native.doc_revert_to(ref, frontiers))
+
+  @doc "Like `revert_to/2`, raising on failure."
+  @spec revert_to!(t(), frontiers()) :: :ok
+  def revert_to!(doc, frontiers), do: bang(revert_to(doc, frontiers))
+
+  # -- Lookup -----------------------------------------------------------------------------------
+
+  @doc """
+  Looks a container up by its id string (as in `%Lorax.Map{id: id}`).
+
+  Returns `{:ok, nil}` when no such container exists.
+  """
+  @spec get_container(t(), String.t()) :: {:ok, container_any() | nil} | {:error, Lorax.Error.t()}
+  def get_container(%__MODULE__{ref: ref}, id) when is_binary(id),
+    do: Native.doc_get_container(ref, id)
+
+  @doc "Like `get_container/2`, raising on failure."
+  @spec get_container!(t(), String.t()) :: container_any() | nil
+  def get_container!(doc, id), do: bang(get_container(doc, id))
+
+  @doc """
+  Reads the value at a path from the document root, e.g. `["users", 0, "name"]`.
+
+  Elements are map keys (strings), list indexes (integers) or tree node ids (`{peer, counter}`).
+  Returns `{:ok, nil}` when nothing is there.
+  """
+  @spec get_by_path(t(), [path_element()]) :: {:ok, term()} | {:error, Lorax.Error.t()}
+  def get_by_path(%__MODULE__{ref: ref}, path) when is_list(path),
+    do: Native.doc_get_by_path(ref, path)
+
+  @doc "Like `get_by_path/2`, raising on failure."
+  @spec get_by_path!(t(), [path_element()]) :: term()
+  def get_by_path!(doc, path), do: bang(get_by_path(doc, path))
+
+  @doc "Reads the value at a slash-separated path such as `\"users/0/name\"`; `nil` if absent."
+  @spec get_by_str_path(t(), String.t()) :: term()
+  def get_by_str_path(%__MODULE__{ref: ref}, path) when is_binary(path),
+    do: Native.doc_get_by_str_path(ref, path)
+
+  @doc """
+  Evaluates a JSONPath query (for example `"$.users[*].name"`) and returns the matches, which
+  are plain values or container structs.
+  """
+  @spec jsonpath(t(), String.t()) :: {:ok, [term()]} | {:error, Lorax.Error.t()}
+  def jsonpath(%__MODULE__{ref: ref}, path) when is_binary(path),
+    do: Native.doc_jsonpath(ref, path)
+
+  @doc "Like `jsonpath/2`, raising on failure."
+  @spec jsonpath!(t(), String.t()) :: [term()]
+  def jsonpath!(doc, path), do: bang(jsonpath(doc, path))
+
+  @doc """
+  Returns metadata of the change containing operation `{peer, counter}`, or `nil`.
+
+  The map has `:id` (first operation of the change), `:lamport`, `:timestamp`, `:message`,
+  `:deps` (frontiers) and `:len` (operation count).
+  """
+  @spec get_change(t(), {peer_id(), integer()}) ::
+          {:ok, change() | nil} | {:error, Lorax.Error.t()}
+  def get_change(%__MODULE__{ref: ref}, {_peer, _counter} = id),
+    do: Native.doc_get_change(ref, id)
+
+  @doc "Like `get_change/2`, raising on failure."
+  @spec get_change!(t(), {peer_id(), integer()}) :: change() | nil
+  def get_change!(doc, id), do: bang(get_change(doc, id))
+
+  # -- Statistics and configuration -------------------------------------------------------------
+
+  @doc "Number of operations in the document's history."
+  @spec len_ops(t()) :: non_neg_integer()
+  def len_ops(%__MODULE__{ref: ref}), do: Native.doc_len_ops(ref)
+
+  @doc "Number of changes (commits) in the document's history."
+  @spec len_changes(t()) :: non_neg_integer()
+  def len_changes(%__MODULE__{ref: ref}), do: Native.doc_len_changes(ref)
+
+  @doc "Returns true when the document was created from a shallow snapshot (history trimmed)."
+  @spec shallow?(t()) :: boolean()
+  def shallow?(%__MODULE__{ref: ref}), do: Native.doc_is_shallow(ref)
+
+  @doc "Version vector at which the shallow history starts (empty when not shallow)."
+  @spec shallow_since_vv(t()) :: version_vector()
+  def shallow_since_vv(%__MODULE__{ref: ref}), do: Native.doc_shallow_since_vv(ref)
+
+  @doc "Frontiers at which the shallow history starts (empty when not shallow)."
+  @spec shallow_since_frontiers(t()) :: frontiers()
+  def shallow_since_frontiers(%__MODULE__{ref: ref}), do: Native.doc_shallow_since_frontiers(ref)
+
+  @doc "Chooses whether commits record the current time (off by default)."
+  @spec set_record_timestamp(t(), boolean()) :: :ok
+  def set_record_timestamp(%__MODULE__{ref: ref}, record) when is_boolean(record),
+    do: Native.doc_set_record_timestamp(ref, record)
+
+  @doc """
+  Sets the interval in seconds within which consecutive local commits by the same peer are
+  merged into one change.
+  """
+  @spec set_change_merge_interval(t(), integer()) :: :ok
+  def set_change_merge_interval(%__MODULE__{ref: ref}, interval) when is_integer(interval),
+    do: Native.doc_set_change_merge_interval(ref, interval)
+
+  @doc "Sets the message of the next commit."
+  @spec set_next_commit_message(t(), String.t()) :: :ok
+  def set_next_commit_message(%__MODULE__{ref: ref}, message) when is_binary(message),
+    do: Native.doc_set_next_commit_message(ref, message)
+
+  @doc "Sets the origin of the next commit."
+  @spec set_next_commit_origin(t(), String.t()) :: :ok
+  def set_next_commit_origin(%__MODULE__{ref: ref}, origin) when is_binary(origin),
+    do: Native.doc_set_next_commit_origin(ref, origin)
+
+  @doc "Compacts the in-memory change store, trading a little CPU for memory."
+  @spec compact_change_store(t()) :: :ok
+  def compact_change_store(%__MODULE__{ref: ref}), do: Native.doc_compact_change_store(ref)
+
+  # -- JSON updates -----------------------------------------------------------------------------
+
+  @doc """
+  Exports the changes between two version vectors as a JSON string (the human readable
+  counterpart of `export(doc, {:updates, vv})`).
+  """
+  @spec export_json_updates(t(), version_vector(), version_vector()) ::
+          {:ok, String.t()} | {:error, Lorax.Error.t()}
+  def export_json_updates(%__MODULE__{ref: ref}, start_vv, end_vv)
+      when is_map(start_vv) and is_map(end_vv),
+      do: Native.doc_export_json_updates(ref, start_vv, end_vv)
+
+  @doc "Like `export_json_updates/3`, raising on failure."
+  @spec export_json_updates!(t(), version_vector(), version_vector()) :: String.t()
+  def export_json_updates!(doc, start_vv, end_vv),
+    do: bang(export_json_updates(doc, start_vv, end_vv))
+
+  @doc "Imports a JSON string produced by `export_json_updates/3`."
+  @spec import_json_updates(t(), String.t()) :: {:ok, import_status()} | {:error, Lorax.Error.t()}
+  def import_json_updates(%__MODULE__{ref: ref}, json) when is_binary(json),
+    do: Native.doc_import_json_updates(ref, json)
+
+  @doc "Like `import_json_updates/2`, raising on failure."
+  @spec import_json_updates!(t(), String.t()) :: import_status()
+  def import_json_updates!(doc, json), do: bang(import_json_updates(doc, json))
+
+  # -- Version conversion -----------------------------------------------------------------------
+
+  @doc "Converts frontiers to a version vector; `nil` if the frontiers are unknown to the document."
+  @spec frontiers_to_vv(t(), frontiers()) ::
+          {:ok, version_vector() | nil} | {:error, Lorax.Error.t()}
+  def frontiers_to_vv(%__MODULE__{ref: ref}, frontiers) when is_list(frontiers),
+    do: Native.doc_frontiers_to_vv(ref, frontiers)
+
+  @doc "Like `frontiers_to_vv/2`, raising on failure."
+  @spec frontiers_to_vv!(t(), frontiers()) :: version_vector() | nil
+  def frontiers_to_vv!(doc, frontiers), do: bang(frontiers_to_vv(doc, frontiers))
+
+  @doc "Converts a version vector to frontiers."
+  @spec vv_to_frontiers(t(), version_vector()) :: {:ok, frontiers()} | {:error, Lorax.Error.t()}
+  def vv_to_frontiers(%__MODULE__{ref: ref}, vv) when is_map(vv),
+    do: Native.doc_vv_to_frontiers(ref, vv)
+
+  @doc "Like `vv_to_frontiers/2`, raising on failure."
+  @spec vv_to_frontiers!(t(), version_vector()) :: frontiers()
+  def vv_to_frontiers!(doc, vv), do: bang(vv_to_frontiers(doc, vv))
+
+  @doc "Compares the document's current version with `frontiers`: `:lt`, `:eq` or `:gt`."
+  @spec cmp_with_frontiers(t(), frontiers()) :: {:ok, :lt | :eq | :gt} | {:error, Lorax.Error.t()}
+  def cmp_with_frontiers(%__MODULE__{ref: ref}, frontiers) when is_list(frontiers),
+    do: Native.doc_cmp_with_frontiers(ref, frontiers)
+
+  @doc "Like `cmp_with_frontiers/2`, raising on failure."
+  @spec cmp_with_frontiers!(t(), frontiers()) :: :lt | :eq | :gt
+  def cmp_with_frontiers!(doc, frontiers), do: bang(cmp_with_frontiers(doc, frontiers))
+
+  # -- Cursors ----------------------------------------------------------------------------------
+
+  @doc """
+  Resolves a cursor to its current position.
+
+  Returns `%{pos: index, side: :left | :middle | :right, update: cursor | nil}`; `update` is a
+  refreshed cursor to store when the anchor operation has been removed from history.
+  """
+  @spec cursor_pos(t(), Lorax.Cursor.t()) ::
+          {:ok,
+           %{pos: non_neg_integer(), side: Lorax.Cursor.side(), update: Lorax.Cursor.t() | nil}}
+          | {:error, Lorax.Error.t()}
+  def cursor_pos(%__MODULE__{ref: ref}, %Lorax.Cursor{bytes: bytes}) do
+    with {:ok, {pos, side, update}} <- Native.doc_cursor_pos(ref, bytes) do
+      update = update && %Lorax.Cursor{bytes: update}
+      {:ok, %{pos: pos, side: side, update: update}}
+    end
+  end
+
+  @doc "Like `cursor_pos/2`, raising on failure."
+  @spec cursor_pos!(t(), Lorax.Cursor.t()) :: %{
+          pos: non_neg_integer(),
+          side: Lorax.Cursor.side(),
+          update: Lorax.Cursor.t() | nil
+        }
+  def cursor_pos!(doc, cursor), do: bang(cursor_pos(doc, cursor))
+
+  defp unit({:ok, :ok}), do: :ok
+  defp unit({:error, _} = error), do: error
+
+  defp bang(:ok), do: :ok
   defp bang({:ok, value}), do: value
   defp bang({:error, %Lorax.Error{} = error}), do: raise(error)
 end
