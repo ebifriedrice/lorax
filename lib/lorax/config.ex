@@ -36,6 +36,22 @@ defmodule Lorax.Config do
   pair it with `:max_doc_bytes`. The meaning of each limit is explained in
   [How to bound memory and spill to disk](bound_memory_and_spill_to_disk.md).
 
+  ### The OTP layer
+
+  `:instance`, `:document` and `:presence` are the defaults of the processes started by
+  `{Lorax, name: ...}`, `Lorax.open/3` and `Lorax.Presence.open/3`. They apply to every
+  instance of the node; an instance can override them with its own `:document` and
+  `:presence` options, and a call to `open` overrides both:
+
+      config :lorax,
+        instance: [storage: {Lorax.Storage.RocksDB, path: "/var/lib/myapp/lorax"}],
+        document: [idle_timeout: :timer.minutes(30), durability: :sync],
+        presence: [sweep_interval: 2_000]
+
+  See [How to run Lorax in your supervision tree](run_lorax_in_your_supervision_tree.md).
+  Note that a storage path set here is the same for every instance of the node; instances that
+  need their own directory pass `:storage` to `{Lorax, ...}` instead.
+
   ## Compile-time configuration
 
   `:precompiled` is read at compile time (`Application.compile_env/3`) and cannot be changed
@@ -49,8 +65,8 @@ defmodule Lorax.Config do
 
   ## Precedence
 
-  From strongest to weakest: an option passed to the function, the value in the application
-  environment, Loro's own default. For `:memory_budget`, a per-call keyword is merged over the
+  From strongest to weakest: an option passed to the function, the option given to the
+  instance (for the OTP layer), the value in the application environment, Loro's own default. For `:memory_budget`, a per-call keyword is merged over the
   configured one key by key, and `memory_budget: nil` removes the configured budget for that
   call. A `nil` for a single key, as in `memory_budget: [spill_dir: nil]`, drops that key.
   """

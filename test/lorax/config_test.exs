@@ -6,7 +6,17 @@ defmodule Lorax.ConfigTest do
 
   alias Lorax.{Config, Doc, EphemeralStore, UndoManager}
 
-  @keys [:memory_budget, :doc, :undo, :ephemeral_timeout, :spill, :copy_threshold]
+  @keys [
+    :memory_budget,
+    :doc,
+    :undo,
+    :ephemeral_timeout,
+    :spill,
+    :copy_threshold,
+    :instance,
+    :document,
+    :presence
+  ]
 
   setup context do
     saved = for key <- @keys, do: {key, Application.fetch_env(:lorax, key)}
@@ -24,6 +34,60 @@ defmodule Lorax.ConfigTest do
         {:ok, _} = Application.ensure_all_started(:lorax)
       end
     end)
+  end
+
+  describe "the OTP layer sections" do
+    test "have documented defaults" do
+      config = Config.validate!()
+
+      assert Enum.sort(config[:instance]) ==
+               [scope: nil, start_scope: true, storage: {Lorax.Storage.Memory, []}]
+
+      assert Map.new(config[:document]) == %{
+               idle_timeout: 600_000,
+               compact_every: 500,
+               durability: :buffered,
+               sync_interval: 30_000,
+               cluster: true,
+               hibernate_after: 15_000
+             }
+
+      assert Enum.sort(config[:presence]) == [sweep_interval: 5_000, timeout: nil]
+    end
+
+    test "are validated" do
+      Application.put_env(:lorax, :document, compact_every: 0)
+      assert_raise ArgumentError, ~r/compact_every/, &Config.validate!/0
+
+      Application.put_env(:lorax, :document, durability: :maybe)
+      assert_raise ArgumentError, ~r/durability/, &Config.validate!/0
+
+      Application.put_env(:lorax, :instance, storage: Lorax.Storage.Memory)
+      assert_raise ArgumentError, ~r/storage/, &Config.validate!/0
+    end
+
+    test "configuration reaches the documents and presence of an instance" do
+      Application.put_env(:lorax, :document, compact_every: 3, idle_timeout: :infinity)
+      Application.put_env(:lorax, :presence, timeout: 777)
+      name = Lorax.TestHelpers.unique_name()
+      start_supervised!({Lorax, name: name})
+
+      {:ok, doc} = Lorax.open(name, "d")
+      assert %{compact_every: 3, idle_timeout: :infinity} = :sys.get_state(doc).settings
+
+      {:ok, room} = Lorax.Presence.open(name, "r")
+      assert :sys.get_state(room).timeout == 777
+    end
+
+    test "the configured storage is the default of an instance" do
+      dir = Lorax.TestHelpers.tmp_dir()
+      Application.put_env(:lorax, :instance, storage: {Lorax.Storage.File, dir: dir})
+      name = Lorax.TestHelpers.unique_name()
+      start_supervised!({Lorax, name: name})
+      {:ok, doc} = Lorax.open(name, "d")
+      Lorax.TestHelpers.append(doc, "t", "x")
+      assert [_ | _] = File.ls!(dir)
+    end
   end
 
   describe "validate!/0" do
