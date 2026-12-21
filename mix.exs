@@ -64,11 +64,18 @@ defmodule Lorax.MixProject do
         "guides/howto/keep_positions_stable.md",
         "guides/howto/work_with_trees.md",
         "guides/howto/ship_precompiled_nifs.md",
+        "guides/howto/run_lorax_in_your_supervision_tree.md",
+        "guides/howto/persist_documents_with_rocksdb.md",
+        "guides/howto/write_a_storage_adapter.md",
+        "guides/howto/sync_documents_across_a_cluster.md",
+        "guides/howto/build_presence_with_lorax_presence.md",
+        "guides/howto/use_lorax_with_phoenix_channels.md",
         "guides/explanation/crdts_and_the_loro_model.md",
         "guides/explanation/values_between_loro_and_elixir.md",
         "guides/explanation/zero_copy_across_the_nif_boundary.md",
         "guides/explanation/event_delivery_and_lifetime.md",
         "guides/explanation/scheduling_and_concurrency.md",
+        "guides/explanation/processes_storage_and_sync.md",
         "CHANGELOG.md"
       ],
       groups_for_extras: [
@@ -78,6 +85,15 @@ defmodule Lorax.MixProject do
       ],
       groups_for_modules: [
         Document: [Lorax, Lorax.Doc],
+        "Processes & Storage": [
+          Lorax.Supervisor,
+          Lorax.Document,
+          Lorax.Presence,
+          Lorax.Storage,
+          Lorax.Storage.Memory,
+          Lorax.Storage.File,
+          Lorax.Storage.RocksDB
+        ],
         Containers: [
           Lorax.Map,
           Lorax.List,

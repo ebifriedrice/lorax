@@ -120,3 +120,7 @@ Lorax.Doc.get_deep_value(other)
 Choose the format by what you need: snapshots restore fastest, update logs preserve every
 step, shallow snapshots bound storage growth, and JSON is for people. See
 `t:Lorax.Doc.export_mode/0` for the full list of modes.
+
+If you would rather not manage snapshots and logs yourself, `Lorax.Document` does it for you
+with a pluggable storage, see
+[How to persist documents with RocksDB](persist_documents_with_rocksdb.md).

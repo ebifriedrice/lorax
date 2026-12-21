@@ -26,3 +26,25 @@ Initial release, tracking Loro 1.21.2.
   `Lorax.EphemeralStore.new/0` and `Lorax.UndoManager.new/2` are added for it.
 - Documentation organised after Diátaxis: tutorials, how-to guides, explanation and
   module reference, with doctests for the reference examples.
+- An OTP layer for running documents. `{Lorax, name: ...}` starts an instance (a supervisor with
+  registries, a `:pg` scope, the storage process and dynamic supervisors) and `Lorax.open/3`,
+  `close/2`, `whereis/2`, `delete/2` and `list/1` manage documents by id. `Lorax.Document` is the
+  process that owns one `Lorax.Doc`: `edit/3`, `read/3`, `value/1`, `export/2`, `apply_update/3`,
+  `version/1`, `subscribe/2`, `undo/1`, `redo/1` and `compact/1`. It loads from its storage,
+  appends every local and imported update as it happens, compacts into a snapshot after
+  `:compact_every` updates and on shutdown, stops when idle and restarts from storage after a
+  crash. Everything works with no configuration.
+- Cluster sync over OTP `:pg`: copies of a document that share a scope broadcast their updates,
+  catch up when they join, and repair missed messages by exchanging version vectors every
+  `:sync_interval`. `cluster: false` keeps a document local, and the scope is configurable.
+- `Lorax.Presence`: ephemeral per-topic state around `Lorax.EphemeralStore`, with subscribers,
+  expiry sweeps, entries tied to an owner process and sync across a scope.
+- `Lorax.Storage`, a behaviour for persistence with sequence-numbered, atomic compaction, and
+  three adapters: `Lorax.Storage.Memory` (the default), `Lorax.Storage.File` (snapshot files and
+  checksummed update logs) and `Lorax.Storage.RocksDB`, which depends on the Enma-Studios fork of
+  erlang-rocksdb straight from git and downloads its prebuilt NIF by default.
+- New `Lorax.Config` sections `:instance`, `:document` and `:presence`, and telemetry spans for
+  `[:lorax, :document, :load | :edit | :compact | :apply_update]` with the events
+  `[:lorax, :storage, :append]` and `[:lorax, :sync, :update_received]`.
+- Guides for the process layer: a rewritten tutorial, how-tos for the supervision tree, RocksDB,
+  storage adapters, clusters, presence and Phoenix channels, and an explanation of the design.

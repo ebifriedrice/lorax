@@ -148,3 +148,7 @@ first edit to choose one.
 
 See `t:Lorax.Doc.export_mode/0` for every export mode, and the
 [Persist and restore guide](persist_and_restore.md) for storing snapshots.
+
+For copies of a document that run as processes, `Lorax.Document` does this exchange for you,
+including the catch-up of late joiners and the repair of lost messages; see
+[How to sync documents across a cluster](sync_documents_across_a_cluster.md).

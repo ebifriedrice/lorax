@@ -94,3 +94,7 @@ Lorax.EphemeralStore.keys(alice)
 >
 > Subscriptions follow the same rules as document subscriptions: they last until
 > `Lorax.Events.unsubscribe/1` or until the receiving process exits.
+
+To have a process hold the store, expire entries, tie them to the processes that own them and
+sync them across nodes, use `Lorax.Presence`, described in
+[How to build presence with Lorax.Presence](build_presence_with_lorax_presence.md).

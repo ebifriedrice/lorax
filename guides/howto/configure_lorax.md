@@ -117,6 +117,23 @@ config :lorax, spill: [check_errors: false]
 
 With the check off, call `Lorax.Doc.take_spill_error/1` where you want to know.
 
+## Set defaults for the process layer
+
+The `:instance`, `:document` and `:presence` keys are the defaults of the processes that
+`{Lorax, name: ...}`, `Lorax.open/3` and `Lorax.Presence.open/3` start: the storage, how long an
+idle document stays open, how often it compacts, whether writes are synchronous, and how often
+presence is swept.
+
+```text
+config :lorax,
+  instance: [storage: {Lorax.Storage.File, dir: "/var/lib/myapp/lorax"}],
+  document: [idle_timeout: :timer.minutes(30), compact_every: 200],
+  presence: [sweep_interval: 2_000]
+```
+
+An instance can override them with its own options, and a call to `Lorax.open/3` overrides
+both. See [How to run Lorax in your supervision tree](run_lorax_in_your_supervision_tree.md).
+
 ## Compile-time options
 
 `:precompiled` is the one key that is read when Lorax is compiled and cannot be set at
