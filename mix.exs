@@ -15,6 +15,7 @@ defmodule Lorax.MixProject do
       elixir: "~> 1.17",
       start_permanent: Mix.env() == :prod,
       deps: deps(),
+      elixirc_paths: elixirc_paths(Mix.env()),
       name: "Lorax",
       description: "Elixir bindings for the Loro CRDT library, built on Rustler.",
       source_url: @source_url,
@@ -26,6 +27,9 @@ defmodule Lorax.MixProject do
   def application do
     [extra_applications: [:logger], mod: {Lorax.Application, []}]
   end
+
+  defp elixirc_paths(:test), do: ["lib", "test/support"]
+  defp elixirc_paths(_), do: ["lib"]
 
   defp deps do
     [
