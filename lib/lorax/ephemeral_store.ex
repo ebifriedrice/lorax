@@ -4,14 +4,23 @@ defmodule Lorax.EphemeralStore do
 
   Entries expire after the store's timeout without updates. Stores are synchronised by
   exchanging `encode/2` / `encode_all/1` payloads and feeding them to `apply/2`; the payload
-  is read in place, without copying, and large encoded payloads reference Rust memory.
-  Values use the same conversions as map values.
+  is read in place, without copying, and encoded payloads of 64 bytes or more reference Rust
+  memory. Values use the same conversions as map values. See
+  [How to share presence](share_presence.md).
+
+      iex> alice = Lorax.EphemeralStore.new(30_000)
+      iex> bob = Lorax.EphemeralStore.new(30_000)
+      iex> :ok = Lorax.EphemeralStore.set(alice, "cursor", %{"pos" => 3})
+      iex> :ok = Lorax.EphemeralStore.apply(bob, Lorax.EphemeralStore.encode(alice, "cursor"))
+      iex> Lorax.EphemeralStore.get(bob, "cursor")
+      %{"pos" => 3}
   """
 
   alias Lorax.Native
 
   defstruct [:ref]
 
+  @typedoc "A handle to a native ephemeral store."
   @type t :: %__MODULE__{ref: reference()}
 
   defimpl Inspect do

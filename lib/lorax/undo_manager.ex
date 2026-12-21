@@ -5,19 +5,26 @@ defmodule Lorax.UndoManager do
   The manager records the changes made by the document's peer id at the time of creation;
   changes imported from other peers are never undone. Edits are grouped into undo steps at
   commit boundaries (see `set_merge_interval/2` and `group_start/1`), so call
-  `Lorax.Doc.commit/2` after each logical edit.
+  `Lorax.Doc.commit/2` after each logical edit. See [How to undo and redo](undo_and_redo.md).
 
-      undo = Lorax.UndoManager.new(doc)
-      Lorax.Map.put(map, "k", 1)
-      Lorax.Doc.commit(doc)
-      {:ok, true} = Lorax.UndoManager.undo(undo)
-      {:ok, true} = Lorax.UndoManager.redo(undo)
+      iex> doc = Lorax.Doc.new(peer_id: 1)
+      iex> {:ok, map} = Lorax.Doc.get_map(doc, "m")
+      iex> undo = Lorax.UndoManager.new(doc)
+      iex> :ok = Lorax.Map.put(map, "k", 1)
+      iex> :ok = Lorax.Doc.commit(doc)
+      iex> Lorax.UndoManager.undo(undo)
+      {:ok, true}
+      iex> Lorax.Map.get(map, "k")
+      nil
+      iex> Lorax.UndoManager.redo(undo)
+      {:ok, true}
   """
 
   alias Lorax.Native
 
   defstruct [:ref]
 
+  @typedoc "A handle to a native undo manager."
   @type t :: %__MODULE__{ref: reference()}
 
   defimpl Inspect do
