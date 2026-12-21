@@ -45,7 +45,9 @@ The documentation follows the [Diátaxis](https://diataxis.fr/) framework.
   * **How-to guides** solve a specific problem, for example
     [How to sync two peers](guides/howto/sync_two_peers.md),
     [How to persist and restore a document](guides/howto/persist_and_restore.md) and
-    [How to react to changes](guides/howto/react_to_changes.md). All of them are listed in the
+    [How to react to changes](guides/howto/react_to_changes.md),
+    [How to bound memory and spill to disk](guides/howto/bound_memory_and_spill_to_disk.md) and
+    [How to configure Lorax](guides/howto/configure_lorax.md). All of them are listed in the
     "How-to guides" section of the documentation.
   * **Reference** is the API documentation of each module on
     [HexDocs](https://hexdocs.pm/lorax), starting with `Lorax.Doc`.

@@ -14,5 +14,15 @@ Initial release, tracking Loro 1.21.2.
 - UndoManager and EphemeralStore for presence-style state.
 - Zero-copy decoding of inputs and resource-binary outputs for large payloads.
 - Optional precompiled NIFs through RustlerPrecompiled.
+- Memory budgets and spill to disk: `Lorax.Doc.set_memory_budget/2`, `memory_budget/1`,
+  `memory_stats/1`, `reclaim_memory/1`, `reclaim_to_budget/1`, `take_spill_error/1` and the
+  cache-freeing functions. Documents with a spill directory move their blocking file work onto
+  dirty IO schedulers, failed spill writes are reported as `[:lorax, :spill, :error]` telemetry
+  events, and `Lorax.Spill` removes spill files left behind by killed VMs. Budget violations
+  surface as `Lorax.Error` of kind `:memory_limit_exceeded`.
+- `Lorax.Config`: validated library defaults from the `:lorax` application environment for
+  memory budgets, document and undo settings, the ephemeral timeout, spill handling and the
+  zero-copy threshold. Options passed to functions override the configuration.
+  `Lorax.EphemeralStore.new/0` and `Lorax.UndoManager.new/2` are added for it.
 - Documentation organised after Diátaxis: tutorials, how-to guides, explanation and
   module reference, with doctests for the reference examples.

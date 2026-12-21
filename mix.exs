@@ -48,6 +48,8 @@ defmodule Lorax.MixProject do
         "guides/howto/react_to_changes.md",
         "guides/howto/edit_rich_text.md",
         "guides/howto/undo_and_redo.md",
+        "guides/howto/bound_memory_and_spill_to_disk.md",
+        "guides/howto/configure_lorax.md",
         "guides/howto/share_presence.md",
         "guides/howto/travel_in_time.md",
         "guides/howto/keep_positions_stable.md",
