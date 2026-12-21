@@ -3,15 +3,21 @@ defmodule Lorax.Frontiers do
   Helpers for frontiers, which are plain lists of `{peer_id, counter}` operation ids.
 
   Frontiers name a version of the document by the latest operation of each concurrent branch.
-  Unlike a version vector `counter` here is the id of the last operation itself (inclusive).
-  This module adds the binary encoding implemented by Loro.
+  Unlike in a version vector (see `Lorax.VersionVector`), `counter` here is the id of the last
+  operation itself (inclusive). This module adds the binary encoding implemented by Loro.
   """
 
   alias Lorax.Native
 
+  @typedoc "Frontiers: a list of `{peer_id, counter}` operation ids."
   @type t :: [{non_neg_integer(), integer()}]
 
-  @doc "Encodes frontiers into Loro's binary format."
+  @doc """
+  Encodes frontiers into Loro's binary format.
+
+      iex> [{1, 2}] |> Lorax.Frontiers.encode() |> Lorax.Frontiers.decode!()
+      [{1, 2}]
+  """
   @spec encode(t()) :: binary()
   def encode(frontiers) when is_list(frontiers) do
     case Native.frontiers_encode(frontiers) do

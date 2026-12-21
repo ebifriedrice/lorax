@@ -2,13 +2,20 @@ defmodule Lorax.Cursor do
   @moduledoc """
   A stable position inside a list, movable list or text container, held in Loro's
   binary cursor encoding so it can be stored or sent between peers as-is.
+
+  Create one with `Lorax.Text.get_cursor/3`, `Lorax.List.get_cursor/3` or
+  `Lorax.MovableList.get_cursor/3`, and resolve it with `Lorax.Doc.cursor_pos/2`. See
+  [How to keep positions stable](keep_positions_stable.md).
   """
 
   @enforce_keys [:bytes]
   defstruct [:bytes]
 
+  @typedoc "A cursor in its binary encoding."
   @type t :: %__MODULE__{bytes: binary()}
+  @typedoc "Which side of its anchor a cursor sticks to."
   @type side :: :left | :middle | :right
+  @typedoc "A decoded cursor: container id, anchor operation id (`nil` at the ends) and side."
   @type info :: %{
           container: String.t(),
           id: {non_neg_integer(), integer()} | nil,

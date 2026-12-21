@@ -3,16 +3,23 @@ defmodule Lorax.VersionVector do
   Helpers for version vectors, which are plain maps of `%{peer_id => counter}`.
 
   A version vector records, for each peer, how many operations of that peer are known. The
-  value `counter` is exclusive: `%{1 => 3}` means operations `1@0`, `1@1` and `1@2` are known.
-  Because they are ordinary maps they can be pattern matched and compared with `==`; this
-  module adds the binary encoding (implemented by Loro) and the causal comparison.
+  `counter` is exclusive: `%{1 => 3}` means operations `1@0`, `1@1` and `1@2` are known. This
+  module adds the binary encoding implemented by Loro, a causal comparison and set operations.
+  Frontiers, the other way to name a version, are in `Lorax.Frontiers`; see
+  [CRDTs and the Loro model in Lorax](crdts_and_the_loro_model.md) for the difference.
   """
 
   alias Lorax.Native
 
+  @typedoc "A version vector `%{peer_id => counter}`."
   @type t :: %{non_neg_integer() => non_neg_integer()}
 
-  @doc "Encodes a version vector into Loro's binary format."
+  @doc """
+  Encodes a version vector into Loro's binary format.
+
+      iex> %{1 => 3} |> Lorax.VersionVector.encode() |> Lorax.VersionVector.decode!()
+      %{1 => 3}
+  """
   @spec encode(t()) :: binary()
   def encode(vv) when is_map(vv) do
     case Native.vv_encode(vv) do
@@ -39,6 +46,11 @@ defmodule Lorax.VersionVector do
 
   Returns `:eq` when equal, `:lt` when `a` is strictly included in `b`, `:gt` when `b` is
   strictly included in `a`, and `:concurrent` when each has operations the other lacks.
+
+      iex> Lorax.VersionVector.compare(%{1 => 3}, %{1 => 5})
+      :lt
+      iex> Lorax.VersionVector.compare(%{1 => 3}, %{2 => 1})
+      :concurrent
   """
   @spec compare(t(), t()) :: :lt | :eq | :gt | :concurrent
   def compare(a, b) do
@@ -53,11 +65,21 @@ defmodule Lorax.VersionVector do
     end
   end
 
-  @doc "Returns the least upper bound of two version vectors."
+  @doc """
+  Returns the least upper bound of two version vectors.
+
+      iex> Lorax.VersionVector.merge(%{1 => 3, 2 => 1}, %{1 => 2, 3 => 4})
+      %{1 => 3, 2 => 1, 3 => 4}
+  """
   @spec merge(t(), t()) :: t()
   def merge(a, b), do: Map.merge(a, b, fn _peer, x, y -> max(x, y) end)
 
-  @doc "Returns true when every operation known to `b` is also known to `a`."
+  @doc """
+  Returns true when every operation known to `b` is also known to `a`.
+
+      iex> Lorax.VersionVector.includes?(%{1 => 3}, %{1 => 2})
+      true
+  """
   @spec includes?(t(), t()) :: boolean()
   def includes?(a, b), do: compare(a, b) in [:gt, :eq]
 end
