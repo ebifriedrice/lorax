@@ -118,6 +118,13 @@ defmodule Lorax.Doc do
     * `:memory_budget` - limits for the document's memory, merged over the budget configured
       with `Lorax.Config`, or `nil` to create an unbounded document regardless of the
       configuration. See `set_memory_budget/2` for the keys.
+    * `:record_timestamp` - whether commits record the wall-clock time; see
+      `set_record_timestamp/2`.
+    * `:change_merge_interval` - seconds within which local commits merge; see
+      `set_change_merge_interval/2`.
+
+  `:record_timestamp` and `:change_merge_interval` default to the `:doc` configuration of
+  `Lorax.Config`, and to Loro's defaults when that has none.
 
   Raises `Lorax.Error` if the budget cannot be applied, for example because the spill
   directory cannot be created, and `ArgumentError` for invalid options.
@@ -127,11 +134,22 @@ defmodule Lorax.Doc do
   """
   @spec new(keyword()) :: t()
   def new(opts \\ []) do
-    opts = Keyword.validate!(opts, [:peer_id, :memory_budget])
+    opts =
+      Keyword.validate!(opts, [
+        :peer_id,
+        :memory_budget,
+        :record_timestamp,
+        :change_merge_interval
+      ])
 
     case Native.doc_new(Keyword.get(opts, :peer_id)) do
-      {:ok, ref} -> %__MODULE__{ref: ref} |> arm_budget!(Config.resolve_budget(opts))
-      {:error, error} -> raise error
+      {:ok, ref} ->
+        %__MODULE__{ref: ref}
+        |> apply_settings(opts)
+        |> arm_budget!(Config.resolve_budget(opts))
+
+      {:error, error} ->
+        raise error
     end
   end
 
@@ -139,7 +157,7 @@ defmodule Lorax.Doc do
   Restores a document from a snapshot produced by `export(doc, :snapshot)`.
 
   The restored document has a new random peer id. The `:memory_budget` option works as in
-  `new/1`; the budget is armed before the snapshot is imported, so the import limits and the
+  `new/1`, as do `:record_timestamp` and `:change_merge_interval`; the budget is armed before the snapshot is imported, so the import limits and the
   spilling apply to the restore itself.
 
       iex> doc = Lorax.Doc.new()
@@ -151,7 +169,7 @@ defmodule Lorax.Doc do
   """
   @spec from_snapshot(binary(), keyword()) :: {:ok, t()} | {:error, Lorax.Error.t()}
   def from_snapshot(bytes, opts \\ []) when is_binary(bytes) do
-    opts = Keyword.validate!(opts, [:memory_budget])
+    opts = Keyword.validate!(opts, [:memory_budget, :record_timestamp, :change_merge_interval])
 
     budget =
       case Config.resolve_budget(opts) do
@@ -159,7 +177,9 @@ defmodule Lorax.Doc do
         budget -> budget
       end
 
-    with {:ok, ref} <- Native.doc_from_snapshot(bytes, budget), do: {:ok, %__MODULE__{ref: ref}}
+    with {:ok, ref} <- Native.doc_from_snapshot(bytes, budget) do
+      {:ok, apply_settings(%__MODULE__{ref: ref}, opts)}
+    end
   end
 
   @doc "Like `from_snapshot/2`, raising on failure."
@@ -800,6 +820,20 @@ defmodule Lorax.Doc do
   @doc "Cancels a subscription (idempotent). See `Lorax.Events.unsubscribe/1`."
   @spec unsubscribe(Lorax.Subscription.t()) :: :ok
   defdelegate unsubscribe(subscription), to: Lorax.Events
+
+  defp apply_settings(%__MODULE__{ref: ref} = doc, opts) do
+    case Config.setting(opts, :doc, :record_timestamp) do
+      nil -> :ok
+      record -> Native.doc_set_record_timestamp(ref, record)
+    end
+
+    case Config.setting(opts, :doc, :change_merge_interval) do
+      nil -> :ok
+      interval -> Native.doc_set_change_merge_interval(ref, interval)
+    end
+
+    doc
+  end
 
   defp arm_budget!(doc, []), do: doc
 
