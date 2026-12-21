@@ -100,10 +100,14 @@ defmodule Lorax.Document do
   to subscribers and to the other copies in the cluster, and only then does `edit/3` return.
   If `fun` makes no change nothing is stored or sent.
 
-  Keep `fun` short, it blocks the document. If `fun` raises, the exception is raised in the
-  document process, which crashes and restarts from its storage: the edit that was in progress
-  is dropped, as are the subscriptions. If the storage fails to take the update, the caller
-  exits with `{:storage_error, reason}` and the document restarts from what is stored.
+  Keep `fun` short, it blocks the document. If `fun` raises, throws or exits, the document
+  process survives: it drops everything the function did and returns to its last stored state,
+  sends nothing to subscribers, peers or the storage, and the failure is re-raised, thrown or
+  exited in the calling process with the original stacktrace, as `Agent.get/3` would. The
+  document keeps its pid, its subscribers, its cluster membership and its peer id. It is rebuilt
+  from the storage, which costs a load, and an undo manager starts again with an empty history.
+  If the storage fails to take an update, the caller exits with `{:storage_error, reason}` and
+  the document restarts from what is stored.
 
   Options:
 
@@ -117,18 +121,27 @@ defmodule Lorax.Document do
   @spec edit(server(), (Doc.t() -> result), keyword()) :: result when result: term()
   def edit(server, fun, opts \\ []) when is_function(fun, 1) do
     {timeout, opts} = Keyword.pop(opts, :timeout, @call_timeout)
-    GenServer.call(server, {:edit, fun, Keyword.take(opts, [:message, :origin])}, timeout)
+
+    server
+    |> GenServer.call({:edit, fun, Keyword.take(opts, [:message, :origin])}, timeout)
+    |> unwrap()
   end
+
+  defp unwrap({:ok, result}), do: result
+  defp unwrap({:raised, kind, reason, stacktrace}), do: :erlang.raise(kind, reason, stacktrace)
 
   @doc """
   Runs `fun.(doc)` inside the document process and returns its result, without committing.
 
   Use it for reads that need several steps, such as walking containers. `fun` must not modify
-  the document; use `edit/3` for that.
+  the document; use `edit/3` for that. If `fun` raises, throws or exits, the document process
+  is not affected and the failure is re-raised, thrown or exited in the caller.
   """
   @spec read(server(), (Doc.t() -> result), keyword()) :: result when result: term()
   def read(server, fun, opts \\ []) when is_function(fun, 1) do
-    GenServer.call(server, {:read, fun}, Keyword.get(opts, :timeout, @call_timeout))
+    server
+    |> GenServer.call({:read, fun}, Keyword.get(opts, :timeout, @call_timeout))
+    |> unwrap()
   end
 
   @doc "Returns the whole document as plain Elixir data, see `Lorax.Doc.get_deep_value/1`."
@@ -323,19 +336,38 @@ defmodule Lorax.Document do
   def handle_call({:edit, fun, commit_opts}, _from, state) do
     meta = %{instance: state.instance, doc_id: state.id}
 
-    {result, state} =
-      :telemetry.span([:lorax, :document, :edit], meta, fn ->
-        before = Doc.oplog_vv(state.doc)
+    :telemetry.span([:lorax, :document, :edit], meta, fn ->
+      before = Doc.oplog_vv(state.doc)
+
+      try do
         result = fun.(state.doc)
         Doc.commit(state.doc, commit_opts)
-        state = capture(state, before)
-        {{result, state}, meta}
-      end)
+        {:ok, result}
+      catch
+        kind, reason -> {:raised, kind, reason, __STACKTRACE__}
+      end
+      |> case do
+        {:ok, result} ->
+          state = capture(state, before)
+          {reply({:ok, result}, state), meta}
+
+        {:raised, _, _, _} = failure ->
+          {rollback(failure, state), Map.put(meta, :result, :error)}
+      end
+    end)
+  end
+
+  def handle_call({:read, fun}, _from, state) do
+    result =
+      try do
+        {:ok, fun.(state.doc)}
+      catch
+        kind, reason -> {:raised, kind, reason, __STACKTRACE__}
+      end
 
     reply(result, state)
   end
 
-  def handle_call({:read, fun}, _from, state), do: reply(fun.(state.doc), state)
   def handle_call(:value, _from, state), do: reply(Doc.get_deep_value(state.doc), state)
   def handle_call({:export, mode}, _from, state), do: reply(Doc.export(state.doc, mode), state)
   def handle_call(:version, _from, state), do: reply(Doc.oplog_vv(state.doc), state)
@@ -490,6 +522,21 @@ defmodule Lorax.Document do
   defp graceful?(_), do: false
 
   ## Internals
+
+  # Returns the document to its last stored state after a failed edit, in the same process.
+  defp rollback(failure, state) do
+    Lorax.Events.unsubscribe(state.event_sub)
+    peer_id = Doc.peer_id(state.doc)
+    settings = state.settings
+
+    case load(%{state | settings: Map.put(settings, :peer_id, peer_id)}) do
+      {:ok, restored} ->
+        reply(failure, %{restored | settings: settings})
+
+      {:error, reason} ->
+        {:stop, {:shutdown, {:rollback_failed, reason}}, failure, state}
+    end
+  end
 
   defp reply(result, state), do: {:reply, result, reset_idle(state)}
 
