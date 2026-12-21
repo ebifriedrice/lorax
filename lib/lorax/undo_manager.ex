@@ -31,9 +31,35 @@ defmodule Lorax.UndoManager do
     def inspect(_undo, _opts), do: "#Lorax.UndoManager<>"
   end
 
-  @doc "Creates an undo manager bound to `doc` (and to its current peer id)."
-  @spec new(Lorax.Doc.t()) :: t()
-  def new(%Lorax.Doc{ref: ref}), do: %__MODULE__{ref: Native.undo_new(ref)}
+  @doc """
+  Creates an undo manager bound to `doc` (and to its current peer id).
+
+  Options:
+
+    * `:max_undo_steps` - depth of the undo stack; see `set_max_undo_steps/2`.
+    * `:merge_interval` - milliseconds within which commits merge into one step; see
+      `set_merge_interval/2`.
+
+  Both default to the `:undo` configuration of `Lorax.Config`, and to Loro's defaults (100
+  steps, no merging) when that has none.
+  """
+  @spec new(Lorax.Doc.t(), keyword()) :: t()
+  def new(%Lorax.Doc{ref: ref}, opts \\ []) do
+    opts = Keyword.validate!(opts, [:max_undo_steps, :merge_interval])
+    undo = %__MODULE__{ref: Native.undo_new(ref)}
+
+    case Lorax.Config.setting(opts, :undo, :max_undo_steps) do
+      nil -> :ok
+      steps -> set_max_undo_steps(undo, steps)
+    end
+
+    case Lorax.Config.setting(opts, :undo, :merge_interval) do
+      nil -> :ok
+      ms -> set_merge_interval(undo, ms)
+    end
+
+    undo
+  end
 
   @doc """
   Undoes the most recent step. Returns `{:ok, true}` if operations were generated, and
