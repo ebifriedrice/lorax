@@ -60,6 +60,6 @@ The tag version and `@version` must agree, because the download URL contains the
 
 ## Add a target
 
-Targets and NIF versions are listed twice and must stay in step: in the `use
-RustlerPrecompiled` options of `Lorax.Native` (`targets` and `nif_versions`) and in the
-matrix of the release workflow. Add the target to both, and release again.
+Targets and NIF versions are listed twice and must stay in step: in the `targets` and
+`nif_versions` options of `use RustlerPrecompiled` in `lib/lorax/native.ex`, and in the matrix
+of `.github/workflows/release.yml`. Add the target to both, and release again.
