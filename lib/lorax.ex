@@ -101,7 +101,8 @@ defmodule Lorax do
       start:
         {Lorax.Document, :start_link,
          [{instance, doc_id, Lorax.Document.Options.resolve!(info, opts)}]},
-      restart: :transient
+      restart: :transient,
+      shutdown: 30_000
     }
 
     case DynamicSupervisor.start_child(Lorax.Instance.document_supervisor(instance), spec) do
