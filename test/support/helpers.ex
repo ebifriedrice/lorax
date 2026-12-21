@@ -42,4 +42,17 @@ defmodule Lorax.TestHelpers do
   end
 
   def text(doc, name), do: Lorax.Document.value(doc)[name]
+
+  @doc "Starts an instance that outlives the calling process, for `:erpc` from the tests."
+  def start_remote(name, scope) do
+    {:ok, pid} = Lorax.start_link(name: name, scope: scope)
+    Process.unlink(pid)
+    {:ok, pid}
+  end
+
+  @doc "An edit function that can be shipped to another node."
+  def remote_edit(doc) do
+    {:ok, t} = Lorax.Doc.get_text(doc, "r")
+    Lorax.Text.insert(t, 0, "from there")
+  end
 end
