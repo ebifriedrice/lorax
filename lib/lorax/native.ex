@@ -17,6 +17,17 @@ defmodule Lorax.Native do
       crate: "lorax_nif",
       base_url: "#{@source_url}/releases/download/v#{@version}",
       version: @version,
+      nif_versions: ["2.15", "2.16", "2.17"],
+      targets: ~w(
+        x86_64-unknown-linux-gnu
+        x86_64-unknown-linux-musl
+        aarch64-unknown-linux-gnu
+        aarch64-unknown-linux-musl
+        x86_64-apple-darwin
+        aarch64-apple-darwin
+        x86_64-pc-windows-msvc
+        x86_64-pc-windows-gnu
+      ),
       force_build: System.get_env("LORAX_BUILD") in ["1", "true"]
   else
     @mode if Mix.env() == :prod, do: :release, else: :debug
