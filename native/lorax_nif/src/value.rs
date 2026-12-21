@@ -121,7 +121,7 @@ fn decode_key(term: Term) -> LoraxResult<String> {
     }
 }
 
-fn decode_str(term: Term) -> LoraxResult<&str> {
+fn decode_str(term: Term<'_>) -> LoraxResult<&str> {
     let bin = Binary::from_term(term)?;
     std::str::from_utf8(bin.as_slice())
         .map_err(|_| LoraxError::invalid_argument("binary is not valid UTF-8; use {:binary, bin}"))
