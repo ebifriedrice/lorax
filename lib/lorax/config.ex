@@ -102,7 +102,17 @@ defmodule Lorax.Config do
   """
   @spec get(atom()) :: term()
   def get(key)
-      when key in [:memory_budget, :doc, :undo, :spill, :ephemeral_timeout, :copy_threshold] do
+      when key in [
+             :memory_budget,
+             :doc,
+             :undo,
+             :spill,
+             :ephemeral_timeout,
+             :copy_threshold,
+             :instance,
+             :document,
+             :presence
+           ] do
     defaults = Schema.default(key)
 
     case {Application.get_env(:lorax, key, defaults), defaults} do
@@ -153,7 +163,7 @@ defmodule Lorax.Config do
   @doc false
   # The value of a per-document or per-manager setting: the option if given, else the
   # configured default under `section`, else `nil` (meaning Loro's own default).
-  @spec setting(keyword(), :doc | :undo, atom()) :: term()
+  @spec setting(keyword(), :doc | :undo | :instance | :document | :presence, atom()) :: term()
   def setting(opts, section, key) do
     case Keyword.fetch(opts, key) do
       {:ok, value} -> value

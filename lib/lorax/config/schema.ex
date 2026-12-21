@@ -107,6 +107,81 @@ defmodule Lorax.Config.Schema do
     ]
   ]
 
+  @timeout {:or, [:non_neg_integer, {:in, [:infinity]}]}
+
+  @instance_keys [
+    storage: [
+      type: {:tuple, [:atom, :keyword_list]},
+      default: {Lorax.Storage.Memory, []},
+      doc:
+        "The storage as `{module, options}`, a `Lorax.Storage` and the options it takes. The default keeps documents in memory only; use `Lorax.Storage.File` or `Lorax.Storage.RocksDB` to persist them."
+    ],
+    scope: [
+      type: {:or, [:atom, nil]},
+      default: nil,
+      doc:
+        "The `:pg` scope that documents and presence of the instance join to find their peers. `nil` gives the instance a scope of its own, named after it. Instances that share a scope, on one node or on several, sync with each other."
+    ],
+    start_scope: [
+      type: :boolean,
+      default: true,
+      doc:
+        "Whether the instance starts the `:pg` scope. If the scope is already running (another instance, or your own supervision tree started it) the instance uses it either way."
+    ]
+  ]
+
+  @document_keys [
+    idle_timeout: [
+      type: @timeout,
+      default: :timer.minutes(10),
+      doc:
+        "Milliseconds without a call, after which a document with no subscribers compacts and stops. `:infinity` keeps documents running until they are closed."
+    ],
+    compact_every: [
+      type: :pos_integer,
+      default: 500,
+      doc:
+        "The number of updates appended to the storage after which the document writes a snapshot and drops the updates it covers."
+    ],
+    durability: [
+      type: {:in, [:buffered, :sync]},
+      default: :buffered,
+      doc:
+        "Passed to the storage with every write. `:sync` waits for stable storage, `:buffered` does not."
+    ],
+    sync_interval: [
+      type: @timeout,
+      default: :timer.seconds(30),
+      doc:
+        "Milliseconds between two anti-entropy rounds, in which a document announces its version to the other copies in the cluster. `:infinity` disables them."
+    ],
+    cluster: [
+      type: :boolean,
+      default: true,
+      doc: "Whether documents join their `:pg` group and sync with other copies."
+    ],
+    hibernate_after: [
+      type: @timeout,
+      default: :timer.seconds(15),
+      doc:
+        "Milliseconds of inactivity after which a document process hibernates to shrink its heap. `:infinity` disables hibernation."
+    ]
+  ]
+
+  @presence_keys [
+    sweep_interval: [
+      type: @timeout,
+      default: :timer.seconds(5),
+      doc: "Milliseconds between sweeps that remove expired entries. `:infinity` disables them."
+    ],
+    timeout: [
+      type: {:or, [:non_neg_integer, nil]},
+      default: nil,
+      doc:
+        "Milliseconds after which an entry that was not refreshed expires. `nil` uses `:ephemeral_timeout`."
+    ]
+  ]
+
   @top_level [
     memory_budget: [
       type: {:or, [nil, {:keyword_list, @memory_budget}]},
@@ -138,6 +213,24 @@ defmodule Lorax.Config.Schema do
       keys: @spill_keys,
       default: [],
       doc: "How Lorax treats spill files and spill failures."
+    ],
+    instance: [
+      type: :keyword_list,
+      keys: @instance_keys,
+      default: [],
+      doc: "Defaults for the instances started with `{Lorax, name: ...}`; see `Lorax.Supervisor`."
+    ],
+    document: [
+      type: :keyword_list,
+      keys: @document_keys,
+      default: [],
+      doc: "Defaults for the processes started by `Lorax.open/3`; see `Lorax.Document`."
+    ],
+    presence: [
+      type: :keyword_list,
+      keys: @presence_keys,
+      default: [],
+      doc: "Defaults for the processes started by `Lorax.Presence.open/3`."
     ],
     copy_threshold: [
       type: :non_neg_integer,
