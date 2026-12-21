@@ -1,0 +1,1 @@
+//! LoroCounter NIFs.
