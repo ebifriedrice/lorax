@@ -2,7 +2,8 @@ defmodule Lorax.Event do
   @moduledoc """
   A batch of changes delivered to a subscriber of `Lorax.Events.subscribe/2`.
 
-  Subscribers receive `{:lorax_event, subscription_id, %Lorax.Event{}}` messages.
+  Subscribers receive `{:lorax_event, subscription_id, %Lorax.Event{}}` messages for as long as
+  the subscription lives, which is until `Lorax.Events.unsubscribe/1` or the receiver's exit.
 
     * `:by` - what triggered the event: `:local` (a commit), `:import` or `:checkout`.
     * `:origin` - the origin string given to `Lorax.Doc.commit/2` or `Lorax.Doc.import/3`.

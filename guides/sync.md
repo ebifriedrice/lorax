@@ -37,7 +37,8 @@ wait for missing dependencies; importing the missing part later completes them.
 
 `Lorax.Events.subscribe_local_update/2` sends each local commit as a message to a process.
 Forward it over your transport (a Phoenix channel, a distributed Erlang message, a socket) and
-import it on the other side:
+import it on the other side. The subscription lasts until the receiving process exits or you
+call `Lorax.Events.unsubscribe/1`:
 
 ```elixir
 {:ok, _sub} = Lorax.Events.subscribe_local_update(a, self())

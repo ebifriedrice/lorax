@@ -52,6 +52,12 @@ A container subscription reports changes to that container and its descendants.
 
 ## Lifetime
 
-A subscription lives while its `Lorax.Subscription` struct is reachable, and is cancelled when
-the struct is garbage collected. Keep it in your process state, or call
-`Lorax.Events.unsubscribe/1` to cancel eagerly; messages already queued may still arrive.
+As with `Phoenix.PubSub`, a subscription is tied to the process that receives its messages.
+It stays active until `Lorax.Events.unsubscribe/1` is called or that process exits; the native
+side monitors the process and detaches the subscription when it goes down. The returned
+`Lorax.Subscription` is only a handle, so discarding it (`{:ok, _} = Lorax.Events.subscribe(doc)`)
+does not cancel anything. Subscribing on behalf of another pid ties the lifetime to that pid,
+and subscribing an already dead pid returns an `:invalid_argument` error.
+
+`unsubscribe/1` is idempotent, messages already queued may still arrive afterwards, and
+`Lorax.Events.alive?/1` tells whether a subscription is still active.

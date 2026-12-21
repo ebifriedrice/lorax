@@ -107,6 +107,9 @@ end
 :ok = Lorax.Events.unsubscribe(sub)
 ```
 
+A subscription stays active until `unsubscribe/1` is called or the receiving process exits;
+dropping the returned struct does not cancel it.
+
 `by` is `:local`, `:import` or `:checkout`. Diffs are `{:text, delta}`, `{:list, delta}`,
 `{:map, %{key => value | :deleted}}`, `{:tree, [change]}` or `{:counter, float}`.
 See the [Events guide](guides/events.md).
