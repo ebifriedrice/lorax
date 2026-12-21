@@ -149,5 +149,5 @@ Enum.sort(Lorax.List.to_list(tags))
 ```
 
 You created two documents, edited them independently and merged them without any conflict
-handling code. The next tutorial, [A shared document across processes](shared_document_across_processes.html),
+handling code. The next tutorial, [A shared document across processes](shared_document_across_processes.md),
 puts each peer in its own process and lets them update each other automatically.

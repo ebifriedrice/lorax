@@ -3,7 +3,7 @@
 In this tutorial you will build a small `GenServer` that owns one peer of a shared document.
 Two of them will relay their edits to each other as messages, and a third process, your
 shell, will watch the changes arrive. It builds on
-[Your first collaborative document](first_collaborative_document.html), so do that one first.
+[Your first collaborative document](first_collaborative_document.md), so do that one first.
 
 Open `iex -S mix` in your project and paste each block as you reach it. Steps 1 to 3 each
 show the complete `Peer` module, growing by a little each time; pasting a new version
