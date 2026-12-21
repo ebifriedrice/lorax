@@ -12,4 +12,6 @@ defmodule Lorax.DoctestTest do
   doctest Lorax.Text
   doctest Lorax.UndoManager
   doctest Lorax.EphemeralStore
+  doctest Lorax.Config
+  doctest Lorax.Spill
 end
