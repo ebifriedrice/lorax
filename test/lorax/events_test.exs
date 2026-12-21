@@ -138,20 +138,90 @@ defmodule Lorax.EventsTest do
     refute_receive {:lorax_event, _, _}, 150
   end
 
-  test "dropping the subscription handle cancels it" do
+  test "discarding the subscription struct does not cancel it" do
+    doc = Doc.new()
+    map = Doc.get_map!(doc, "root")
+    {:ok, _} = Events.subscribe(doc)
+    :erlang.garbage_collect()
+    commit_put(doc, map, "k", 1)
+    assert_receive {:lorax_event, _, %Event{}}
+    :erlang.garbage_collect()
+    commit_put(doc, map, "k", 2)
+    assert_receive {:lorax_event, _, %Event{}}
+  end
+
+  test "the subscription ends when the receiving process exits" do
     doc = Doc.new()
     map = Doc.get_map!(doc, "root")
     me = self()
 
-    spawn(fn ->
-      {:ok, _sub} = Events.subscribe(doc, me)
-      send(me, :subscribed)
-    end)
+    {pid, mref} =
+      spawn_monitor(fn ->
+        send(me, {:sub, Events.subscribe!(doc)})
+        receive(do: (:stop -> :ok))
+      end)
 
-    assert_receive :subscribed
-    :erlang.garbage_collect()
-    Process.sleep(50)
+    assert_receive {:sub, sub}
+    assert Events.alive?(sub)
+    send(pid, :stop)
+    assert_receive {:DOWN, ^mref, _, _, _}
+    assert eventually(fn -> not Events.alive?(sub) end)
     commit_put(doc, map, "k", 1)
-    refute_receive {:lorax_event, _, _}, 150
+    commit_put(doc, map, "k", 2)
+    assert Doc.get_map!(doc, "root") |> Lorax.Map.get("k") == 2
+  end
+
+  test "subscribing on behalf of another pid ties the lifetime to that pid" do
+    doc = Doc.new()
+    pid = spawn(fn -> receive(do: (:stop -> :ok)) end)
+    {:ok, sub} = Events.subscribe(doc, pid)
+    assert Events.alive?(sub)
+    ref = Process.monitor(pid)
+    send(pid, :stop)
+    assert_receive {:DOWN, ^ref, _, _, _}
+    assert eventually(fn -> not Events.alive?(sub) end)
+  end
+
+  test "subscribing a dead pid is an error" do
+    doc = Doc.new()
+    pid = spawn(fn -> :ok end)
+    ref = Process.monitor(pid)
+    assert_receive {:DOWN, ^ref, _, _, _}
+    assert {:error, %Lorax.Error{kind: :invalid_argument}} = Events.subscribe(doc, pid)
+  end
+
+  test "unsubscribe is idempotent" do
+    doc = Doc.new()
+    {:ok, sub} = Events.subscribe(doc)
+    assert Events.alive?(sub)
+    assert :ok = Events.unsubscribe(sub)
+    refute Events.alive?(sub)
+    assert :ok = Events.unsubscribe(sub)
+  end
+
+  test "ephemeral store subscriptions follow the same lifetime" do
+    store = Lorax.EphemeralStore.new(1000)
+    {:ok, sub} = Lorax.EphemeralStore.subscribe(store)
+    :erlang.garbage_collect()
+    :ok = Lorax.EphemeralStore.set(store, "k", 1)
+    assert_receive {:lorax_ephemeral, _, _}
+    assert :ok = Events.unsubscribe(sub)
+    assert :ok = Events.unsubscribe(sub)
+    refute Events.alive?(sub)
+
+    pid = spawn(fn -> receive(do: (:stop -> :ok)) end)
+    {:ok, other} = Lorax.EphemeralStore.subscribe_local_update(store, pid)
+    ref = Process.monitor(pid)
+    send(pid, :stop)
+    assert_receive {:DOWN, ^ref, _, _, _}
+    assert eventually(fn -> not Events.alive?(other) end)
+  end
+
+  defp eventually(fun, attempts \\ 100) do
+    cond do
+      fun.() -> true
+      attempts == 0 -> false
+      true -> Process.sleep(10) && eventually(fun, attempts - 1)
+    end
   end
 end

@@ -7,8 +7,6 @@ defmodule Lorax.IntegrationTest do
     doc = Doc.new()
     container = name_fun.(doc)
     {:ok, sub} = Events.subscribe(doc)
-    # Subscriptions are cancelled when garbage collected, so root it in the process dictionary.
-    Process.put({:lorax_test_subscription, sub.id}, sub)
     {doc, container, sub.id}
   end
 
