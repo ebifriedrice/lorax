@@ -7,6 +7,7 @@ rustler::atoms! {
     true_ = "true",
     false_ = "false",
     binary,
+    container_id,
     deleted,
 
     struct_ = "__struct__",
