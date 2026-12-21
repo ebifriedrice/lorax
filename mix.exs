@@ -2,7 +2,7 @@ defmodule Lorax.MixProject do
   use Mix.Project
 
   @version "0.1.0"
-  @source_url "https://github.com/lorax-crdt/lorax"
+  @source_url "https://github.com/ebifriedrice/lorax"
 
   def project do
     [

@@ -10,7 +10,7 @@ defmodule Lorax.Native do
   if System.get_env("LORAX_PRECOMPILED") == "1" or
        Application.compile_env(:lorax, :precompiled, false) do
     @version Mix.Project.config()[:version]
-    @source_url "https://github.com/lorax-crdt/lorax"
+    @source_url "https://github.com/ebifriedrice/lorax"
 
     use RustlerPrecompiled,
       otp_app: :lorax,
