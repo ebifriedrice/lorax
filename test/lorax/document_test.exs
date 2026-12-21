@@ -309,15 +309,107 @@ defmodule Lorax.DocumentTest do
       assert text(new, "t") == "survives"
     end
 
-    test "an edit function that raises restarts the document without the edit" do
+    test "a raising edit is rolled back and re-raised in the caller, the process survives" do
+      lorax = start_instance()
+      {:ok, doc} = Lorax.open(lorax, "r", peer_id: 77, undo: true)
+      Document.subscribe(doc)
+      append(doc, "t", "ok")
+      assert_receive {:lorax, "r", _}
+      before = Document.stats(doc)
+      version = Document.version(doc)
+
+      error =
+        assert_raise RuntimeError, "bug", fn ->
+          Document.edit(doc, fn d ->
+            {:ok, t} = Lorax.Doc.get_text(d, "t")
+            :ok = Lorax.Text.insert(t, 0, "lost")
+            raise "bug"
+          end)
+        end
+
+      assert error.message == "bug"
+      assert Lorax.whereis(lorax, "r") == doc
+      assert Process.alive?(doc)
+      assert Document.value(doc) == %{"t" => "ok"}
+      assert Document.version(doc) == version
+      assert Document.stats(doc) == before
+      refute_receive {:lorax, "r", _}, 100
+
+      {mod, state} = Lorax.Instance.fetch!(lorax).storage
+      assert {:ok, %{updates: [_]}} = mod.load(state, "r")
+
+      append(doc, "t", "!")
+      assert_receive {:lorax, "r", %Lorax.Event{by: :local}}
+      assert text(doc, "t") == "ok!"
+      assert Document.stats(doc).subscribers == 1
+      assert %{77 => _} = Document.version(doc)
+      assert {:ok, true} = Document.undo(doc)
+      assert text(doc, "t") == "ok"
+    end
+
+    test "the stacktrace of the failure is the original one" do
+      lorax = start_instance()
+      {:ok, doc} = Lorax.open(lorax, "r")
+
+      {_, stacktrace} =
+        try do
+          Document.edit(doc, fn _ -> raise "bug" end)
+        rescue
+          e -> {e, __STACKTRACE__}
+        end
+
+      assert Enum.any?(stacktrace, fn {mod, _, _, _} -> mod == __MODULE__ end)
+    end
+
+    test "a rolled back edit sends nothing to the cluster" do
+      scope = unique_name("Lorax.TestScope")
+      a = unique_name()
+      b = unique_name()
+      start_supervised!(Supervisor.child_spec({Lorax, name: a, scope: scope}, id: :a))
+      start_supervised!(Supervisor.child_spec({Lorax, name: b, scope: scope}, id: :b))
+      {:ok, da} = Lorax.open(a, "x", sync_interval: :infinity)
+      {:ok, db} = Lorax.open(b, "x", sync_interval: :infinity)
+
+      assert_raise RuntimeError, fn ->
+        Document.edit(da, fn d ->
+          {:ok, t} = Lorax.Doc.get_text(d, "t")
+          :ok = Lorax.Text.insert(t, 0, "never")
+          Lorax.Doc.commit(d)
+          raise "bug"
+        end)
+      end
+
+      assert Document.value(da) == %{}
+      assert Document.stats(da).peers == 1
+      append(da, "t", "real")
+      eventually(fn -> text(db, "t") == "real" end)
+      assert text(da, "t") == "real"
+    end
+
+    test "a throw or an exit in an edit is rethrown or exited in the caller" do
       lorax = start_instance()
       {:ok, doc} = Lorax.open(lorax, "r")
       append(doc, "t", "ok")
-      Process.flag(:trap_exit, true)
-      assert {{%RuntimeError{}, _}, _} = catch_exit(Document.edit(doc, fn _ -> raise "bug" end))
 
-      new = eventually(fn -> (pid = Lorax.whereis(lorax, "r")) && pid != doc && pid end)
-      assert text(new, "t") == "ok"
+      assert catch_throw(Document.edit(doc, fn _ -> throw(:ball) end)) == :ball
+      assert catch_exit(Document.edit(doc, fn _ -> exit(:nope) end)) == :nope
+      assert Lorax.whereis(lorax, "r") == doc
+      assert Document.value(doc) == %{"t" => "ok"}
+    end
+
+    test "a failing read leaves the document alone" do
+      lorax = start_instance()
+      {:ok, doc} = Lorax.open(lorax, "r")
+      append(doc, "t", "ok")
+
+      assert_raise ArgumentError, fn ->
+        Document.read(doc, fn _ -> raise ArgumentError, "x" end)
+      end
+
+      assert catch_throw(Document.read(doc, fn _ -> throw(:ball) end)) == :ball
+      assert catch_exit(Document.read(doc, fn _ -> exit(:nope) end)) == :nope
+      assert Lorax.whereis(lorax, "r") == doc
+      assert text(doc, "t") == "ok"
     end
 
     test "hibernation and infinite timeouts are accepted" do
