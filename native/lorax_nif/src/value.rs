@@ -40,11 +40,9 @@ pub fn encode_value<'a>(env: Env<'a>, value: &LoroValue) -> Term<'a> {
             }
             Term::map_from_term_arrays(env, &keys, &values).expect("unique map keys")
         }
-        LoroValue::Container(id) => (
-            atoms::container_id(),
-            str_to_term(env, &id.to_string()),
-        )
-            .encode(env),
+        LoroValue::Container(id) => {
+            (atoms::container_id(), str_to_term(env, &id.to_string())).encode(env)
+        }
     }
 }
 
@@ -205,12 +203,10 @@ pub fn term_to_vv(term: Term) -> LoraxResult<loro::VersionVector> {
     Ok(vv)
 }
 
-/// Encode frontiers as `[{peer_id, counter}]`.
+/// Encode frontiers as `[{peer_id, counter}]`, sorted by peer id for a deterministic order.
 pub fn frontiers_to_term<'a>(env: Env<'a>, frontiers: &loro::Frontiers) -> Term<'a> {
-    let ids: Vec<Term<'a>> = frontiers
-        .iter()
-        .map(|id| (id.peer, id.counter).encode(env))
-        .collect();
+    let mut ids: Vec<(u64, i32)> = frontiers.iter().map(|id| (id.peer, id.counter)).collect();
+    ids.sort_unstable();
     ids.encode(env)
 }
 
