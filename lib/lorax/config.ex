@@ -163,5 +163,10 @@ defmodule Lorax.Config do
 
   @doc false
   @spec spill_option(:clean_orphans_on_start | :check_errors | :log_errors) :: term()
-  def spill_option(key), do: get(:spill)[key]
+  def spill_option(key) do
+    case Keyword.fetch(Application.get_env(:lorax, :spill, []), key) do
+      {:ok, value} -> value
+      :error -> Keyword.fetch!(Schema.default(:spill), key)
+    end
+  end
 end

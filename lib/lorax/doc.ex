@@ -183,8 +183,8 @@ defmodule Lorax.Doc do
       %{"m" => %{"k" => "v"}}
   """
   @spec import(t(), binary(), keyword()) :: {:ok, import_status()} | {:error, Lorax.Error.t()}
-  def import(%__MODULE__{ref: ref}, bytes, opts \\ []) when is_binary(bytes) do
-    Native.doc_import(ref, bytes, Keyword.get(opts, :origin))
+  def import(%__MODULE__{ref: ref} = doc, bytes, opts \\ []) when is_binary(bytes) do
+    ref |> Native.doc_import(bytes, Keyword.get(opts, :origin)) |> checked(doc)
   end
 
   @doc "Like `import/3`, raising on failure."
@@ -193,8 +193,8 @@ defmodule Lorax.Doc do
 
   @doc "Imports several blobs at once, resolving dependencies between them."
   @spec import_batch(t(), [binary()]) :: {:ok, import_status()} | {:error, Lorax.Error.t()}
-  def import_batch(%__MODULE__{ref: ref}, blobs) when is_list(blobs) do
-    Native.doc_import_batch(ref, blobs)
+  def import_batch(%__MODULE__{ref: ref} = doc, blobs) when is_list(blobs) do
+    ref |> Native.doc_import_batch(blobs) |> checked(doc)
   end
 
   @doc "Like `import_batch/2`, raising on failure."
@@ -226,13 +226,14 @@ defmodule Lorax.Doc do
   Unix epoch).
   """
   @spec commit(t(), keyword()) :: :ok
-  def commit(%__MODULE__{ref: ref}, opts \\ []) do
-    Native.doc_commit(
-      ref,
+  def commit(%__MODULE__{ref: ref} = doc, opts \\ []) do
+    ref
+    |> Native.doc_commit(
       Keyword.get(opts, :message),
       Keyword.get(opts, :origin),
       Keyword.get(opts, :timestamp)
     )
+    |> checked(doc)
   end
 
   @doc """
@@ -624,10 +625,12 @@ defmodule Lorax.Doc do
       [max_doc_bytes: 64000000]
   """
   @spec set_memory_budget(t(), keyword()) :: :ok | {:error, Lorax.Error.t()}
-  def set_memory_budget(%__MODULE__{ref: ref}, budget) when is_list(budget) do
+  def set_memory_budget(%__MODULE__{ref: ref} = doc, budget) when is_list(budget) do
     budget = Config.validate_budget!(budget)
 
-    unit(Native.doc_set_memory_budget(ref, budget))
+    with {:ok, :ok} <- Native.doc_set_memory_budget(ref, budget) do
+      Lorax.Spill.check(doc)
+    end
   end
 
   @doc "Like `set_memory_budget/2`, raising on failure."
@@ -709,8 +712,8 @@ defmodule Lorax.Doc do
 
   @doc "Imports a JSON string produced by `export_json_updates/3`."
   @spec import_json_updates(t(), String.t()) :: {:ok, import_status()} | {:error, Lorax.Error.t()}
-  def import_json_updates(%__MODULE__{ref: ref}, json) when is_binary(json),
-    do: Native.doc_import_json_updates(ref, json)
+  def import_json_updates(%__MODULE__{ref: ref} = doc, json) when is_binary(json),
+    do: ref |> Native.doc_import_json_updates(json) |> checked(doc)
 
   @doc "Like `import_json_updates/2`, raising on failure."
   @spec import_json_updates!(t(), String.t()) :: import_status()
@@ -813,6 +816,11 @@ defmodule Lorax.Doc do
       memory_budget(source) == [] -> arm_budget!(forked, Config.resolve_budget([]))
       true -> forked
     end
+  end
+
+  defp checked(result, doc) do
+    Lorax.Spill.check(doc)
+    result
   end
 
   defp unit({:ok, :ok}), do: :ok

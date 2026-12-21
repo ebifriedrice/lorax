@@ -20,7 +20,7 @@ defmodule Lorax.MixProject do
   end
 
   def application do
-    [extra_applications: [:logger]]
+    [extra_applications: [:logger], mod: {Lorax.Application, []}]
   end
 
   defp deps do
@@ -83,6 +83,7 @@ defmodule Lorax.MixProject do
           Lorax.UndoManager,
           Lorax.EphemeralStore
         ],
+        Configuration: [Lorax.Config, Lorax.Spill, Lorax.Telemetry],
         Errors: [Lorax.Error]
       ]
     ]
