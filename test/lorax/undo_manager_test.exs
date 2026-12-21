@@ -83,10 +83,12 @@ defmodule Lorax.UndoManagerTest do
     map = Doc.get_map!(doc, "root")
     undo = UndoManager.new(doc)
     put(doc, map, "k", 1)
-    {:ok, %{id: id}} = Lorax.Events.subscribe(doc)
+    {:ok, %{id: id} = sub} = Lorax.Events.subscribe(doc)
     {:ok, true} = UndoManager.undo(undo)
 
     assert_receive {:lorax_event, ^id,
                     %Lorax.Event{events: [%{diff: {:map, %{"k" => :deleted}}}]}}
+
+    assert :ok = Lorax.Events.unsubscribe(sub)
   end
 end

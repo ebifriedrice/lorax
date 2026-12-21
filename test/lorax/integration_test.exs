@@ -7,6 +7,8 @@ defmodule Lorax.IntegrationTest do
     doc = Doc.new()
     container = name_fun.(doc)
     {:ok, sub} = Events.subscribe(doc)
+    # Subscriptions are cancelled when garbage collected, so root it in the process dictionary.
+    Process.put({:lorax_test_subscription, sub.id}, sub)
     {doc, container, sub.id}
   end
 
@@ -171,12 +173,13 @@ defmodule Lorax.IntegrationTest do
     :ok = Doc.commit(doc)
 
     assert_receive {:lorax_jsonpath, ^id}
+    assert :ok = Events.unsubscribe(sub)
   end
 
   describe "ephemeral store subscriptions" do
     test "fires on set" do
       store = EphemeralStore.new(30_000)
-      {:ok, %{id: id}} = EphemeralStore.subscribe(store)
+      {:ok, %{id: id} = sub} = EphemeralStore.subscribe(store)
 
       :ok = EphemeralStore.set(store, "cursor", %{"x" => 1})
 
@@ -188,13 +191,15 @@ defmodule Lorax.IntegrationTest do
 
       :ok = EphemeralStore.delete(store, "cursor")
       assert_receive {:lorax_ephemeral, ^id, %{removed: ["cursor"]}}
+
+      assert :ok = Events.unsubscribe(sub)
     end
 
     test "fires on apply and replicates through local updates" do
       a = EphemeralStore.new(30_000)
       b = EphemeralStore.new(30_000)
-      {:ok, %{id: update_id}} = EphemeralStore.subscribe_local_update(a)
-      {:ok, %{id: id}} = EphemeralStore.subscribe(b)
+      {:ok, %{id: update_id} = update_sub} = EphemeralStore.subscribe_local_update(a)
+      {:ok, %{id: id} = sub} = EphemeralStore.subscribe(b)
 
       :ok = EphemeralStore.set(a, "user", "ada")
       assert_receive {:lorax_ephemeral_update, ^update_id, bytes} when is_binary(bytes)
@@ -202,6 +207,9 @@ defmodule Lorax.IntegrationTest do
       :ok = EphemeralStore.apply(b, bytes)
       assert_receive {:lorax_ephemeral, ^id, %{by: :import, added: ["user"]}}
       assert EphemeralStore.get(b, "user") == "ada"
+
+      assert :ok = Events.unsubscribe(update_sub)
+      assert :ok = Events.unsubscribe(sub)
     end
   end
 end
