@@ -15,7 +15,7 @@ defmodule Lorax.MixProject do
       description: "Elixir bindings for the Loro CRDT library, built on Rustler.",
       source_url: @source_url,
       package: package(),
-      docs: [main: "Lorax", source_ref: "v#{@version}"]
+      docs: docs()
     ]
   end
 
@@ -33,12 +33,48 @@ defmodule Lorax.MixProject do
     ]
   end
 
+  defp docs do
+    [
+      main: "readme",
+      source_ref: "v#{@version}",
+      extras: [
+        "README.md",
+        "guides/getting_started.md",
+        "guides/sync.md",
+        "guides/events.md",
+        "guides/zero_copy.md",
+        "CHANGELOG.md"
+      ],
+      groups_for_extras: [Guides: ~r{guides/}],
+      groups_for_modules: [
+        Document: [Lorax, Lorax.Doc],
+        Containers: [
+          Lorax.Map,
+          Lorax.List,
+          Lorax.MovableList,
+          Lorax.Text,
+          Lorax.Tree,
+          Lorax.Counter
+        ],
+        "Sync & Versions": [Lorax.VersionVector, Lorax.Frontiers, Lorax.Cursor],
+        Collaboration: [
+          Lorax.Events,
+          Lorax.Event,
+          Lorax.Subscription,
+          Lorax.UndoManager,
+          Lorax.EphemeralStore
+        ],
+        Errors: [Lorax.Error]
+      ]
+    ]
+  end
+
   defp package do
     [
       licenses: ["MIT"],
       links: %{"GitHub" => @source_url},
       files: ~w(lib native/lorax_nif/src native/lorax_nif/Cargo.toml native/lorax_nif/Cargo.lock
-                checksum-*.exs mix.exs README.md)
+                checksum-*.exs mix.exs README.md CHANGELOG.md LICENSE guides)
     ]
   end
 end

@@ -207,4 +207,4 @@ compatible across Loro releases of the same format version.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT, see the LICENSE file.
