@@ -27,6 +27,8 @@ defmodule Lorax.MixProject do
     [
       {:rustler, "~> 0.38.0"},
       {:rustler_precompiled, "~> 0.10.1"},
+      {:nimble_options, "~> 1.1"},
+      {:telemetry, "~> 1.2"},
       {:ex_doc, "~> 0.40", only: :dev, runtime: false},
       {:benchee, "~> 1.5", only: :dev, runtime: false},
       {:stream_data, "~> 1.4", only: :test}
