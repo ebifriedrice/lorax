@@ -1,5 +1,4 @@
 //! Resource wrappers for every Loro handle.
-#![allow(dead_code)]
 
 use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::Mutex;

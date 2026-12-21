@@ -1,7 +1,4 @@
 //! Zero-copy binary output helper.
-#![allow(dead_code)]
-
-use std::sync::Arc;
 
 use loro::{LoroBinaryValue, LoroStringValue};
 use rustler::{Binary, Encoder, Env, NewBinary, Resource, ResourceArc, Term};
@@ -32,15 +29,6 @@ pub struct BinBytes(pub LoroBinaryValue);
 impl AsRef<[u8]> for BinBytes {
     fn as_ref(&self) -> &[u8] {
         self.0.as_slice()
-    }
-}
-
-/// `AsRef<[u8]>` view over a shared `str`.
-pub struct ArcStrBytes(pub Arc<str>);
-
-impl AsRef<[u8]> for ArcStrBytes {
-    fn as_ref(&self) -> &[u8] {
-        self.0.as_bytes()
     }
 }
 

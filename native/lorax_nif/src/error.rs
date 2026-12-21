@@ -1,5 +1,4 @@
 //! Error type and its Elixir encoding.
-#![allow(dead_code)]
 
 use loro::{LoroEncodeError, LoroError};
 use rustler::{Atom, Encoder, Env, Term};
