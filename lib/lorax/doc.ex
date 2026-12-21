@@ -49,6 +49,7 @@ defmodule Lorax.Doc do
       %{"root" => %{"greeting" => "hello"}}
   """
 
+  alias Lorax.Config
   alias Lorax.Native
 
   defstruct [:ref]
@@ -109,16 +110,27 @@ defmodule Lorax.Doc do
   end
 
   @doc """
-  Creates an empty document. Pass `peer_id:` to choose the peer id (a u64); by default Loro
-  generates a random one.
+  Creates an empty document.
+
+  Options:
+
+    * `:peer_id` - the peer id (a u64); by default Loro generates a random one.
+    * `:memory_budget` - limits for the document's memory, merged over the budget configured
+      with `Lorax.Config`, or `nil` to create an unbounded document regardless of the
+      configuration. See `set_memory_budget/2` for the keys.
+
+  Raises `Lorax.Error` if the budget cannot be applied, for example because the spill
+  directory cannot be created, and `ArgumentError` for invalid options.
 
       iex> Lorax.Doc.new(peer_id: 42) |> Lorax.Doc.peer_id()
       42
   """
   @spec new(keyword()) :: t()
   def new(opts \\ []) do
+    opts = Keyword.validate!(opts, [:peer_id, :memory_budget])
+
     case Native.doc_new(Keyword.get(opts, :peer_id)) do
-      {:ok, ref} -> %__MODULE__{ref: ref}
+      {:ok, ref} -> %__MODULE__{ref: ref} |> arm_budget!(Config.resolve_budget(opts))
       {:error, error} -> raise error
     end
   end
@@ -126,7 +138,9 @@ defmodule Lorax.Doc do
   @doc """
   Restores a document from a snapshot produced by `export(doc, :snapshot)`.
 
-  The restored document has a new random peer id.
+  The restored document has a new random peer id. The `:memory_budget` option works as in
+  `new/1`; the budget is armed before the snapshot is imported, so the import limits and the
+  spilling apply to the restore itself.
 
       iex> doc = Lorax.Doc.new()
       iex> {:ok, map} = Lorax.Doc.get_map(doc, "m")
@@ -135,14 +149,22 @@ defmodule Lorax.Doc do
       iex> Lorax.Doc.get_deep_value(copy)
       %{"m" => %{"a" => 1}}
   """
-  @spec from_snapshot(binary()) :: {:ok, t()} | {:error, Lorax.Error.t()}
-  def from_snapshot(bytes) when is_binary(bytes) do
-    with {:ok, ref} <- Native.doc_from_snapshot(bytes), do: {:ok, %__MODULE__{ref: ref}}
+  @spec from_snapshot(binary(), keyword()) :: {:ok, t()} | {:error, Lorax.Error.t()}
+  def from_snapshot(bytes, opts \\ []) when is_binary(bytes) do
+    opts = Keyword.validate!(opts, [:memory_budget])
+
+    budget =
+      case Config.resolve_budget(opts) do
+        [] -> nil
+        budget -> budget
+      end
+
+    with {:ok, ref} <- Native.doc_from_snapshot(bytes, budget), do: {:ok, %__MODULE__{ref: ref}}
   end
 
-  @doc "Like `from_snapshot/1`, raising on failure."
-  @spec from_snapshot!(binary()) :: t()
-  def from_snapshot!(bytes), do: bang(from_snapshot(bytes))
+  @doc "Like `from_snapshot/2`, raising on failure."
+  @spec from_snapshot!(binary(), keyword()) :: t()
+  def from_snapshot!(bytes, opts \\ []), do: bang(from_snapshot(bytes, opts))
 
   @doc """
   Imports updates or a snapshot into the document.
@@ -364,22 +386,33 @@ defmodule Lorax.Doc do
   @doc """
   Creates an independent copy of the document, with a fresh peer id.
 
+  The copy inherits the memory budget of `doc`. If `doc` has none, the budget configured with
+  `Lorax.Config` applies. The `:memory_budget` option replaces both, merged over the configured
+  budget as in `new/1`; spill files of the copy are separate from those of `doc`.
+
       iex> doc = Lorax.Doc.new(peer_id: 1)
       iex> Lorax.Doc.peer_id(Lorax.Doc.fork(doc)) != 1
       true
   """
-  @spec fork(t()) :: t()
-  def fork(%__MODULE__{ref: ref}), do: %__MODULE__{ref: Native.doc_fork(ref)}
-
-  @doc "Creates an independent copy of the document as it was at `frontiers`."
-  @spec fork_at(t(), frontiers()) :: {:ok, t()} | {:error, Lorax.Error.t()}
-  def fork_at(%__MODULE__{ref: ref}, frontiers) when is_list(frontiers) do
-    with {:ok, forked} <- Native.doc_fork_at(ref, frontiers), do: {:ok, %__MODULE__{ref: forked}}
+  @spec fork(t(), keyword()) :: t()
+  def fork(%__MODULE__{ref: ref} = doc, opts \\ []) do
+    opts = Keyword.validate!(opts, [:memory_budget])
+    %__MODULE__{ref: Native.doc_fork(ref)} |> arm_fork_budget!(doc, opts)
   end
 
-  @doc "Like `fork_at/2`, raising on failure."
-  @spec fork_at!(t(), frontiers()) :: t()
-  def fork_at!(doc, frontiers), do: bang(fork_at(doc, frontiers))
+  @doc "Creates an independent copy of the document as it was at `frontiers`, with the budget rules of `fork/2`."
+  @spec fork_at(t(), frontiers(), keyword()) :: {:ok, t()} | {:error, Lorax.Error.t()}
+  def fork_at(%__MODULE__{ref: ref} = doc, frontiers, opts \\ []) when is_list(frontiers) do
+    opts = Keyword.validate!(opts, [:memory_budget])
+
+    with {:ok, forked} <- Native.doc_fork_at(ref, frontiers) do
+      {:ok, %__MODULE__{ref: forked} |> arm_fork_budget!(doc, opts)}
+    end
+  end
+
+  @doc "Like `fork_at/3`, raising on failure."
+  @spec fork_at!(t(), frontiers(), keyword()) :: t()
+  def fork_at!(doc, frontiers, opts \\ []), do: bang(fork_at(doc, frontiers, opts))
 
   @doc """
   Computes what changed between the versions `from` and `to` (both frontiers).
@@ -538,6 +571,125 @@ defmodule Lorax.Doc do
   @spec compact_change_store(t()) :: :ok
   def compact_change_store(%__MODULE__{ref: ref}), do: Native.doc_compact_change_store(ref)
 
+  # -- Memory -----------------------------------------------------------------------------------
+
+  @typedoc """
+  The memory limits of a document, as a keyword list of the limits that are set; see
+  `t:Lorax.Config.memory_budget/0`. An empty list means unbounded.
+  """
+  @type memory_budget :: Lorax.Config.memory_budget()
+
+  @typedoc """
+  Estimated memory use of a document, in bytes. `:total_bytes` is the sum of the RAM fields;
+  `:spilled_disk_bytes` is what lives in spill files and is not part of it.
+  """
+  @type memory_stats :: %{
+          total_bytes: non_neg_integer(),
+          state_bytes: non_neg_integer(),
+          value_cache_bytes: non_neg_integer(),
+          kv_bytes: non_neg_integer(),
+          block_cache_bytes: non_neg_integer(),
+          change_cache_bytes: non_neg_integer(),
+          dag_bytes: non_neg_integer(),
+          arena_bytes: non_neg_integer(),
+          pending_bytes: non_neg_integer(),
+          history_cache_bytes: non_neg_integer(),
+          diff_calc_bytes: non_neg_integer(),
+          undo_bytes: non_neg_integer(),
+          uncommitted_txn_bytes: non_neg_integer(),
+          spilled_disk_bytes: non_neg_integer()
+        }
+
+  @doc """
+  Replaces the document's memory budget.
+
+  `budget` is a keyword list with any of `:max_doc_bytes`, `:high_watermark_bytes`,
+  `:target_watermark_bytes`, `:max_import_blob_bytes`, `:max_pending_bytes`,
+  `:max_kv_block_cache_bytes`, `:max_decoded_value_cache_bytes`, `:max_undo_bytes` (all
+  non-negative byte counts) and `:spill_dir` (a path). Keys that are absent are unlimited, so
+  `[]` removes every limit. The budget is not merged with the configured one; see
+  `Lorax.Config` for the meaning of each key and
+  [How to bound memory and spill to disk](bound_memory_and_spill_to_disk.md) for how to
+  choose them.
+
+  Moving the document to a new `:spill_dir` creates the files and writes the document's tables
+  to them, which blocks on disk; the call runs on a dirty IO scheduler. If the directory
+  cannot be created or written, `{:error, %Lorax.Error{}}` is returned and the document is
+  unchanged.
+
+      iex> doc = Lorax.Doc.new()
+      iex> Lorax.Doc.set_memory_budget(doc, max_doc_bytes: 64_000_000)
+      :ok
+      iex> Lorax.Doc.memory_budget(doc)
+      [max_doc_bytes: 64000000]
+  """
+  @spec set_memory_budget(t(), keyword()) :: :ok | {:error, Lorax.Error.t()}
+  def set_memory_budget(%__MODULE__{ref: ref}, budget) when is_list(budget) do
+    budget = Config.validate_budget!(budget)
+
+    unit(Native.doc_set_memory_budget(ref, budget))
+  end
+
+  @doc "Like `set_memory_budget/2`, raising on failure."
+  @spec set_memory_budget!(t(), keyword()) :: :ok
+  def set_memory_budget!(doc, budget), do: bang(set_memory_budget(doc, budget))
+
+  @doc """
+  Returns the document's memory budget as a keyword list of the limits that are set, and
+  `[]` for an unbounded document.
+  """
+  @spec memory_budget(t()) :: memory_budget()
+  def memory_budget(%__MODULE__{ref: ref}), do: Native.doc_memory_budget(ref)
+
+  @doc """
+  Returns the estimated memory use of the document; see `t:memory_stats/0`.
+
+  The numbers are estimates maintained by Loro, not allocator measurements. They are cheap
+  enough to poll from a telemetry reporter.
+  """
+  @spec memory_stats(t()) :: memory_stats()
+  def memory_stats(%__MODULE__{ref: ref}), do: Native.doc_memory_stats(ref)
+
+  @doc """
+  Returns and clears the first failure to write spill files since the last call.
+
+  Returns `{:ok, nil}` when there was none, and always for a document without `:spill_dir`.
+  A failed write leaves the data in memory, so nothing is lost, but the document keeps growing
+  instead of moving to disk. Lorax checks after writes by default and reports through
+  `Lorax.Telemetry`; call this yourself when `Lorax.Config` has `check_errors: false`.
+  """
+  @spec take_spill_error(t()) :: {:ok, String.t() | nil}
+  def take_spill_error(%__MODULE__{ref: ref}), do: {:ok, Native.doc_take_spill_error(ref)}
+
+  @doc """
+  Frees caches and moves cold container states out of memory as far as possible, and returns
+  the estimated number of bytes released.
+
+  With a `:spill_dir` the states are written to disk, so the call runs on a dirty IO
+  scheduler.
+  """
+  @spec reclaim_memory(t()) :: non_neg_integer()
+  def reclaim_memory(%__MODULE__{ref: ref}), do: Native.doc_reclaim_memory(ref)
+
+  @doc """
+  Like `reclaim_memory/1`, but fails with kind `:memory_limit_exceeded` if the document is
+  still above `:max_doc_bytes` afterwards. On success returns the resulting `t:memory_stats/0`.
+  """
+  @spec reclaim_to_budget(t()) :: {:ok, memory_stats()} | {:error, Lorax.Error.t()}
+  def reclaim_to_budget(%__MODULE__{ref: ref}), do: Native.doc_reclaim_to_budget(ref)
+
+  @doc "Like `reclaim_to_budget/1`, raising on failure."
+  @spec reclaim_to_budget!(t()) :: memory_stats()
+  def reclaim_to_budget!(doc), do: bang(reclaim_to_budget(doc))
+
+  @doc "Drops the cached history indices that speed up checkouts; they are rebuilt on demand."
+  @spec free_history_cache(t()) :: :ok
+  def free_history_cache(%__MODULE__{ref: ref}), do: Native.doc_free_history_cache(ref)
+
+  @doc "Drops the cached diff calculator that speeds up checkouts; it is rebuilt on demand."
+  @spec free_diff_calculator(t()) :: :ok
+  def free_diff_calculator(%__MODULE__{ref: ref}), do: Native.doc_free_diff_calculator(ref)
+
   # -- JSON updates -----------------------------------------------------------------------------
 
   @doc """
@@ -645,6 +797,23 @@ defmodule Lorax.Doc do
   @doc "Cancels a subscription (idempotent). See `Lorax.Events.unsubscribe/1`."
   @spec unsubscribe(Lorax.Subscription.t()) :: :ok
   defdelegate unsubscribe(subscription), to: Lorax.Events
+
+  defp arm_budget!(doc, []), do: doc
+
+  defp arm_budget!(%__MODULE__{} = doc, budget) do
+    set_memory_budget!(doc, budget)
+    doc
+  end
+
+  # A fork inherits the budget of its source. Only when the source is unbounded does the
+  # configured budget apply, and an explicit option always wins.
+  defp arm_fork_budget!(forked, source, opts) do
+    cond do
+      Keyword.has_key?(opts, :memory_budget) -> arm_budget!(forked, Config.resolve_budget(opts))
+      memory_budget(source) == [] -> arm_budget!(forked, Config.resolve_budget([]))
+      true -> forked
+    end
+  end
 
   defp unit({:ok, :ok}), do: :ok
   defp unit({:error, _} = error), do: error

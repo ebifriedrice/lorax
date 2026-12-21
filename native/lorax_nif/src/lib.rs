@@ -11,6 +11,7 @@ mod error;
 mod events;
 mod list;
 mod map;
+mod memory;
 mod movable_list;
 mod resources;
 mod sched;

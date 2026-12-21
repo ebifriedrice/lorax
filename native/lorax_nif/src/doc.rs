@@ -57,8 +57,17 @@ fn doc_new(peer_id: Option<u64>) -> LoraxResult<Doc> {
     Ok(ResourceArc::new(DocResource::new(doc)))
 }
 
-#[rustler::nif(schedule = "DirtyCpu")]
-fn doc_from_snapshot(bytes: Binary) -> LoraxResult<Doc> {
+/// Restore a document from a snapshot. With a budget, the budget is armed on the empty
+/// document first and the snapshot is imported under it, so the import limits and the spilling
+/// apply to the restore itself instead of only to what follows.
+#[rustler::nif(schedule = "DirtyIo")]
+fn doc_from_snapshot(bytes: Binary, budget: Term) -> LoraxResult<Doc> {
+    if budget.get_type() == TermType::List {
+        let doc = LoroDoc::new();
+        doc.try_set_memory_budget(crate::memory::term_to_budget(budget)?)?;
+        doc.import(bytes.as_slice())?;
+        return Ok(ResourceArc::new(DocResource::new(doc)));
+    }
     let doc = LoroDoc::from_snapshot(bytes.as_slice())?;
     Ok(ResourceArc::new(DocResource::new(doc)))
 }

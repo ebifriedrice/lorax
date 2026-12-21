@@ -4,7 +4,7 @@ defmodule Lorax.Native.Doc do
   defmacro __using__(_opts) do
     quote do
       def doc_new(_peer_id), do: :erlang.nif_error(:nif_not_loaded)
-      def doc_from_snapshot(_bytes), do: :erlang.nif_error(:nif_not_loaded)
+      def doc_from_snapshot(_bytes, _budget), do: :erlang.nif_error(:nif_not_loaded)
       def doc_import(_doc, _bytes, _origin), do: :erlang.nif_error(:nif_not_loaded)
       def doc_import_batch(_doc, _blobs), do: :erlang.nif_error(:nif_not_loaded)
       def doc_export(_doc, _mode), do: :erlang.nif_error(:nif_not_loaded)

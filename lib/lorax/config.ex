@@ -137,7 +137,14 @@ defmodule Lorax.Config do
                 "expected :memory_budget to be a keyword list or nil, got: #{inspect(other)}"
       end
 
-    case NimbleOptions.validate(merged, Schema.memory_budget()) do
+    validate_budget!(merged)
+  end
+
+  @doc false
+  # Validates a budget given by the caller as is, without merging the configured one.
+  @spec validate_budget!(keyword()) :: memory_budget()
+  def validate_budget!(budget) do
+    case NimbleOptions.validate(budget, Schema.memory_budget()) do
       {:ok, budget} -> Enum.reject(budget, fn {_key, value} -> is_nil(value) end)
       {:error, error} -> raise ArgumentError, "invalid :memory_budget: " <> error.message
     end
