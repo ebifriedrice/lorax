@@ -14,3 +14,5 @@ Initial release, tracking Loro 1.21.2.
 - UndoManager and EphemeralStore for presence-style state.
 - Zero-copy decoding of inputs and resource-binary outputs for large payloads.
 - Optional precompiled NIFs through RustlerPrecompiled.
+- Documentation organised after Diátaxis: tutorials, how-to guides, explanation and
+  module reference, with doctests for the reference examples.
