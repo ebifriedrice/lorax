@@ -1,4 +1,5 @@
 //! Zero-copy binary output helper.
+#![allow(dead_code)]
 
 use std::sync::Arc;
 

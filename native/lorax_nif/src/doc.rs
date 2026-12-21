@@ -192,7 +192,10 @@ fn doc_get_map<'a>(env: Env<'a>, doc: Doc, name: &str) -> LoraxResult<Term<'a>> 
 #[rustler::nif]
 fn doc_get_list<'a>(env: Env<'a>, doc: Doc, name: &str) -> LoraxResult<Term<'a>> {
     validate_root_name(name)?;
-    Ok(container_to_term(env, &Container::List(doc.0.get_list(name))))
+    Ok(container_to_term(
+        env,
+        &Container::List(doc.0.get_list(name)),
+    ))
 }
 
 #[rustler::nif]
@@ -207,13 +210,19 @@ fn doc_get_movable_list<'a>(env: Env<'a>, doc: Doc, name: &str) -> LoraxResult<T
 #[rustler::nif]
 fn doc_get_text<'a>(env: Env<'a>, doc: Doc, name: &str) -> LoraxResult<Term<'a>> {
     validate_root_name(name)?;
-    Ok(container_to_term(env, &Container::Text(doc.0.get_text(name))))
+    Ok(container_to_term(
+        env,
+        &Container::Text(doc.0.get_text(name)),
+    ))
 }
 
 #[rustler::nif]
 fn doc_get_tree<'a>(env: Env<'a>, doc: Doc, name: &str) -> LoraxResult<Term<'a>> {
     validate_root_name(name)?;
-    Ok(container_to_term(env, &Container::Tree(doc.0.get_tree(name))))
+    Ok(container_to_term(
+        env,
+        &Container::Tree(doc.0.get_tree(name)),
+    ))
 }
 
 #[rustler::nif]
