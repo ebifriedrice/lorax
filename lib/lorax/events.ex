@@ -1,16 +1,20 @@
 defmodule Lorax.Subscription do
   @moduledoc """
-  A live subscription returned by `Lorax.Events`.
+  A handle to a subscription created through `Lorax.Events`.
 
-  `:id` is the integer that tags every message sent for this subscription. The subscription
-  stays active until `Lorax.Events.unsubscribe/1` is called or the process that receives
-  the messages exits, whichever comes first. Discarding the struct has no effect, so
-  `{:ok, _} = Lorax.Events.subscribe(doc)` is safe. `Lorax.Events.alive?/1` tells whether a
-  subscription is still active.
+  Fields:
+
+    * `:id` - the positive integer that tags every message of the subscription.
+    * `:ref` - the native subscription resource.
+
+  The handle is used with `Lorax.Events.unsubscribe/1` and `Lorax.Events.alive?/1`. The
+  subscription is bound to the receiving process, not to the handle: it lasts until it is
+  unsubscribed or the process exits, and discarding the handle does not cancel it.
   """
 
   defstruct [:ref, :id]
 
+  @typedoc "A subscription handle."
   @type t :: %__MODULE__{ref: reference(), id: pos_integer()}
 
   defimpl Inspect do
@@ -20,48 +24,57 @@ end
 
 defmodule Lorax.Events do
   @moduledoc """
-  Subscriptions to document changes.
+  Subscriptions to document, container, update and presence changes, delivered as messages.
 
-  Loro emits events when a transaction is committed, so edits are only reported after
-  `Lorax.Doc.commit/2` (or an import or checkout). Callbacks never run user code inside
-  the NIF; events are queued and a dedicated native thread sends them to the subscriber
-  process as messages:
+  Subscribing associates a receiving process with a source. The receiving process is the `pid`
+  argument, the caller by default. Messages are tagged with the `:id` of the returned
+  `Lorax.Subscription`. For the reasoning behind the design see
+  [Event delivery and subscription lifetime](event_delivery_and_lifetime.md); for recipes see
+  [How to react to changes](react_to_changes.md).
 
-    * `{:lorax_event, id, %Lorax.Event{}}` for `subscribe/2`
-    * `{:lorax_local_update, id, binary}` for `subscribe_local_update/2`, where `binary` is an
-      update that can be fed to `Lorax.Doc.import/3` on another replica
-    * `{:lorax_jsonpath, id}` for `subscribe_jsonpath/3`
-    * `{:lorax_ephemeral, id, %{by: ..., added: [k], updated: [k], removed: [k]}}` and
-      `{:lorax_ephemeral_update, id, binary}` for `Lorax.EphemeralStore.subscribe/2` and
-      `Lorax.EphemeralStore.subscribe_local_update/2`
+  ## Messages
 
-  `id` is the `:id` of the returned `Lorax.Subscription`.
+  | Message                                                    | Sent for                                                                                  |
+  | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+  | `{:lorax_event, id, %Lorax.Event{}}`                       | `subscribe/2`, `subscribe/3`                                                              |
+  | `{:lorax_local_update, id, binary}`                        | `subscribe_local_update/2`; `binary` is accepted by `Lorax.Doc.import/3`                  |
+  | `{:lorax_jsonpath, id}`                                    | `subscribe_jsonpath/3`; carries no payload                                                |
+  | `{:lorax_ephemeral, id, %{by: by, added: keys, updated: keys, removed: keys}}` | `Lorax.EphemeralStore.subscribe/2`; `by` is `:local`, `:import` or `:timeout` |
+  | `{:lorax_ephemeral_update, id, binary}`                    | `Lorax.EphemeralStore.subscribe_local_update/2`; `binary` is accepted by `Lorax.EphemeralStore.apply/2` |
 
-  ## Lifetime
+  Binaries of 64 bytes or more are resource binaries backed by native memory.
 
-  Like `Phoenix.PubSub`, a subscription is tied to its receiving process, the `pid` given at
-  subscription time (the caller by default), not to the returned struct. It stays active until
-  `unsubscribe/1` or until that process exits; the native side monitors the process and
-  detaches the subscription when it goes down. Subscribing on behalf of another pid ties the
-  lifetime to that pid. Subscribing a pid that is already dead returns
-  `{:error, %Lorax.Error{kind: :invalid_argument}}`.
+  ## Delivery guarantees
 
-  Delivery is asynchronous, and
-  messages of one subscription arrive in commit order.
+    * Events are produced when a transaction commits, when updates are imported and when the
+      document is checked out. Uncommitted edits are not reported.
+    * Delivery is asynchronous: a dispatcher thread sends the messages shortly after the
+      triggering call returns. No user code runs inside the NIF.
+    * Messages of one document are sent in the order of the commits, imports and checkouts
+      that produced them.
+    * A subscription lasts until `unsubscribe/1` or until the receiving process exits.
+      Discarding the returned struct has no effect. See `alive?/1`.
+    * Subscribing a dead process returns `{:error, %Lorax.Error{kind: :invalid_argument}}`.
+    * Messages queued before an unsubscription may still arrive after it.
 
-  ## Example
+  ## Examples
 
-      {:ok, sub} = Lorax.Events.subscribe(doc)
-      :ok = Lorax.Map.put(map, "k", "v")
-      :ok = Lorax.Doc.commit(doc)
-
-      receive do
-        {:lorax_event, id, %Lorax.Event{by: :local}} when id == sub.id -> :ok
-      end
+      iex> doc = Lorax.new_doc()
+      iex> {:ok, map} = Lorax.Doc.get_map(doc, "m")
+      iex> {:ok, sub} = Lorax.Events.subscribe(doc)
+      iex> :ok = Lorax.Map.put(map, "k", "v")
+      iex> :ok = Lorax.Doc.commit(doc)
+      iex> receive do
+      ...>   {:lorax_event, id, %Lorax.Event{by: by}} when id == sub.id -> by
+      ...> after
+      ...>   1000 -> :timeout
+      ...> end
+      :local
   """
 
   alias Lorax.{Native, Subscription}
 
+  @typedoc "A document or a container struct accepted by `subscribe/2`."
   @type target :: Lorax.Doc.t() | struct()
 
   @doc """
@@ -140,6 +153,14 @@ defmodule Lorax.Events do
   @doc """
   Returns whether the subscription is still active, that is, neither unsubscribed nor
   released because its receiving process exited.
+
+      iex> doc = Lorax.new_doc()
+      iex> {:ok, sub} = Lorax.Events.subscribe(doc)
+      iex> Lorax.Events.alive?(sub)
+      true
+      iex> :ok = Lorax.Events.unsubscribe(sub)
+      iex> Lorax.Events.alive?(sub)
+      false
   """
   @spec alive?(Subscription.t()) :: boolean()
   def alive?(%Subscription{ref: ref}), do: Native.events_alive(ref)
